@@ -68,6 +68,20 @@ Keep recommendation weights/configuration adjustable for experimentation. Do not
 - Do not add packages/frameworks without a demonstrated need.
 - Preserve Unity `.meta` files/GUIDs; avoid filesystem asset moves that break references.
 
+## Unity Editor Automation
+
+- Where practical, automate repetitive Unity Editor configuration using Unity's built-in Editor APIs.
+- Place Editor-only scripts under `Assets/Editor/`.
+- Prefer Unity Editor APIs over manually modifying serialized scene, prefab, and asset YAML.
+- Use `MenuItem` to expose setup and validation utilities when appropriate.
+- Setup utilities should be idempotent and must not create duplicate objects, components, or assets when executed repeatedly.
+- Preserve existing scene content and user modifications.
+- Use Undo support where appropriate and correctly mark and save modified scenes and assets.
+- Follow KISS principles. Do not introduce unnecessary Editor tooling for trivial one-off operations.
+- Provide clear instructions for executing any Editor utilities.
+- Keep Editor-only code separate from runtime gameplay code.
+- Do not introduce external automation dependencies without approval.
+
 ## Engineering Rules
 
 ### KISS
