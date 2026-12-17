@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using TaskReccoGame.Progression;
 using UnityEngine;
 
@@ -14,9 +15,15 @@ namespace TaskReccoGame.Objectives
 
         private ObjectiveInstance _instance;
 
+        // Gameplay discovery only. Each player builds their own view of this active set.
+        private static readonly List<WorldObjective> _activeObjectives = new();
+        internal static IReadOnlyList<WorldObjective> ActiveObjectives { get; } = _activeObjectives.AsReadOnly();
+
         public string InstanceId => _instanceId;
         public ObjectiveDefinition Definition => _definition;
-        public ObjectiveState State => _instance.State;
+        public Vector2 WorldPosition => transform.position;
+        public ObjectiveState State => _instance?.State ?? ObjectiveState.Available;
+        public bool IsAvailable => isActiveAndEnabled && _instance?.State == ObjectiveState.Available;
 
         public event Action<WorldObjective> Completed;
 
@@ -34,9 +41,30 @@ namespace TaskReccoGame.Objectives
             _instance = new ObjectiveInstance(_definition);
         }
 
+        private void OnEnable()
+        {
+            if (_instance != null)
+            {
+                _activeObjectives.Add(this);
+            }
+        }
+
+        private void OnDisable()
+        {
+            _activeObjectives.Remove(this);
+        }
+
+        internal void SetMarkerVisible(bool visible)
+        {
+            if (_marker != null && _marker.enabled != visible)
+            {
+                _marker.enabled = visible;
+            }
+        }
+
         public void Interact(PlayerProgression player)
         {
-            if (!isActiveAndEnabled || player == null || !_instance.TryComplete())
+            if (!IsAvailable || player == null || !_instance.TryComplete())
             {
                 return;
             }

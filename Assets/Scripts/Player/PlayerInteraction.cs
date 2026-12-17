@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using TaskReccoGame.Objectives;
 using TaskReccoGame.Progression;
 using UnityEngine;
@@ -13,11 +14,14 @@ namespace TaskReccoGame.Player
         [SerializeField] private LayerMask _interactableLayers;
 
         private PlayerProgression _progression;
+        private PlayerPerception _perception;
         private InputAction _interactAction;
+        private readonly List<Collider2D> _hits = new();
 
         private void Awake()
         {
             _progression = GetComponent<PlayerProgression>();
+            _perception = GetComponent<PlayerPerception>();
             if (_inputActions != null)
             {
                 _interactAction = _inputActions.FindAction("Player/Interact");
@@ -51,11 +55,46 @@ namespace TaskReccoGame.Player
                 return;
             }
 
-            Collider2D target = Physics2D.OverlapCircle(transform.position, _interactionRadius, _interactableLayers);
-            if (target != null && target.TryGetComponent(out WorldObjective objective))
+            Vector2 position = transform.position;
+            var filter = new ContactFilter2D { useTriggers = true };
+            filter.SetLayerMask(_interactableLayers);
+            Physics2D.OverlapCircle(position, _interactionRadius, filter, _hits);
+
+            WorldObjective nearest = null;
+            float bestDistance = float.PositiveInfinity;
+            foreach (var hit in _hits)
             {
-                objective.Interact(_progression);
+                var objective = hit.GetComponentInParent<WorldObjective>();
+                if (objective == null || objective == nearest || !objective.IsAvailable ||
+                    (_perception != null && _perception.isActiveAndEnabled && !_perception.CanPerceive(objective)))
+                {
+                    continue;
+                }
+
+                float distance = (objective.WorldPosition - position).sqrMagnitude;
+                if (distance > _interactionRadius * _interactionRadius)
+                {
+                    continue;
+                }
+
+                if (distance < bestDistance ||
+                    (distance == bestDistance && string.CompareOrdinal(objective.InstanceId, nearest.InstanceId) < 0))
+                {
+                    nearest = objective;
+                    bestDistance = distance;
+                }
             }
+
+            if (nearest != null)
+            {
+                nearest.Interact(_progression);
+            }
+        }
+
+        private void OnDrawGizmosSelected()
+        {
+            Gizmos.color = Color.yellow;
+            Gizmos.DrawWireSphere(transform.position, _interactionRadius);
         }
     }
 }
