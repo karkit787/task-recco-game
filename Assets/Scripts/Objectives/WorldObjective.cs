@@ -55,6 +55,7 @@ namespace TaskReccoGame.Objectives
         bool IInteractionTarget.CanInteract => IsAvailable;
 
         public event Action<WorldObjective> Completed;
+        internal static event Action<UnityEngine.SceneManagement.Scene, string> InstanceCompleted;
         internal event Action<WorldObjective> Unavailable;
 
         private void Awake()
@@ -170,6 +171,7 @@ namespace TaskReccoGame.Objectives
             Debug.Log($"Objective completed: {DisplayName} ({_instanceId}). " +
                       $"Coins +{_definition.CoinReward} (total {player.Coins}), " +
                       $"Score +{_definition.ScoreReward} (total {player.Score}).", this);
+            InstanceCompleted?.Invoke(gameObject.scene, InstanceId);
             Completed?.Invoke(this);
             return true;
         }

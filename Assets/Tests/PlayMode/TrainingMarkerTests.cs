@@ -49,6 +49,157 @@ namespace TaskReccoGame.Tests
         }
 
         [UnityTest]
+        public IEnumerator KnowledgeUnionsDistinctObservationsAndRejectsInvalidObjectiveIds()
+        {
+            var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var training = Objective("TrainingMarker");
+            var square = Objective("SquareMarker");
+            string trainingId = Read<string>(training, "InstanceId");
+            string squareId = Read<string>(square, "InstanceId");
+            var share = service.GetType().GetMethod("TryContribute");
+            string[] Ids() => Read<IEnumerable>(service, "SystemQueue").Cast<object>().Select(record =>
+                (string)record.GetType().GetProperty("InstanceId").GetValue(record)).ToArray();
+
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(training.transform.position);
+            var idField = training.GetType().GetField("_instanceId",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            try
+            {
+                idField.SetValue(training, "");
+                Assert.That(share.Invoke(service, new object[] { perception }), Is.False);
+                Assert.That(Ids(), Is.Empty);
+                Assert.That(Read<IEnumerable>(service, "ContributionHistory"), Is.Empty);
+            }
+            finally
+            {
+                idField.SetValue(training, trainingId);
+            }
+
+            Assert.That(share.Invoke(service, new object[] { perception }), Is.True);
+            service.GetType().GetMethod("RetainContributions").Invoke(service, null);
+            yield return MoveTo(square.transform.position);
+            Assert.That(share.Invoke(service, new object[] { perception }), Is.True);
+            Assert.That(Ids(), Is.EqualTo(new[] { squareId, trainingId }.OrderBy(id => id, StringComparer.Ordinal)));
+            Assert.That(TryAccept(square), Is.True);
+            var progression = _player.GetComponent("PlayerProgression");
+            var interact = square.GetType().GetMethod("Interact");
+            interact.Invoke(square, new object[] { progression });
+            interact.Invoke(square, new object[] { progression });
+            Assert.That(Read<IEnumerable>(service, "UtilisedQueue"), Is.EqualTo(new[] { squareId }));
+            Assert.That(Ids(), Is.EqualTo(new[] { trainingId }));
+            AssertRewards(1);
+        }
+
+        [UnityTest]
+        public IEnumerator KnowledgeSharingAndUtilisation()
+        {
+            var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var training = Objective("TrainingMarker");
+            var square = Objective("SquareMarker");
+            string trainingId = Read<string>(training, "InstanceId");
+            string squareId = Read<string>(square, "InstanceId");
+            object[] Queue(string name) => Read<IEnumerable>(service, name).Cast<object>().ToArray();
+            string[] Ids(string name) => Queue(name).Select(record =>
+                (string)record.GetType().GetProperty("InstanceId").GetValue(record)).ToArray();
+            bool Share(Component source) => (bool)service.GetType().GetMethod("TryContribute").Invoke(service, new object[] { source });
+
+            foreach (string name in new[] { "CurrentQueue", "SacrificedQueue", "UtilisedQueue", "SystemQueue", "ContributionHistory" })
+                Assert.That(Queue(name), Is.Empty);
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(training.transform.position);
+            Assert.That(Perceived(perception), Has.Member(training));
+            Assert.That(Queue("SystemQueue"), Is.Empty);
+            Assert.That(Share(null), Is.False);
+            yield return PressE();
+            InspectionButton("Decline").onClick.Invoke();
+            Assert.That(Queue("UtilisedQueue"), Is.Empty);
+            Assert.That(Queue("ContributionHistory"), Is.Empty);
+            Assert.That(TryAccept(training), Is.True);
+            Assert.That(Queue("UtilisedQueue"), Is.Empty);
+            training.GetType().GetMethod("Interact").Invoke(training, new object[] { _player.GetComponent("PlayerProgression") });
+            Assert.That(Queue("UtilisedQueue"), Is.EqualTo(new[] { trainingId }));
+            Assert.That(Queue("SystemQueue"), Is.Empty);
+            Assert.That(Queue("ContributionHistory"), Is.Empty);
+
+            yield return MoveTo(square.transform.position);
+            Assert.That(Share(perception), Is.True);
+            Assert.That(Ids("SystemQueue"), Is.EqualTo(new[] { squareId }));
+            var first = Queue("ContributionHistory").Single();
+            var location = first.GetType().GetProperty("PlayerLocation").GetValue(first);
+            var snapshot = Read<IEnumerable>(service, "SystemQueue");
+            Assert.That(((IList)snapshot).IsReadOnly, Is.True);
+            service.GetType().GetMethod("RetainContributions").Invoke(service, null);
+            Assert.That(Ids("CurrentQueue"), Is.EqualTo(new[] { squareId }));
+            Assert.That(Queue("SacrificedQueue"), Is.Empty);
+            Assert.That(Share(perception), Is.True);
+            Assert.That(Ids("SystemQueue"), Is.EqualTo(new[] { squareId }));
+            Assert.That(Queue("ContributionHistory").Length, Is.EqualTo(2));
+            yield return MoveTo(training.transform.position);
+            Assert.That(first.GetType().GetProperty("PlayerLocation").GetValue(first), Is.EqualTo(location));
+            Assert.That(Share(perception), Is.True);
+            Assert.That(Ids("SystemQueue"), Is.EqualTo(new[] { squareId }));
+            Assert.That(TryAccept(square), Is.True);
+            square.GetType().GetMethod("Interact").Invoke(square, new object[] { _player.GetComponent("PlayerProgression") });
+            Assert.That(Queue("UtilisedQueue"), Is.EqualTo(new[] { squareId, trainingId }.OrderBy(id => id, StringComparer.Ordinal)));
+            Assert.That(Queue("SystemQueue"), Is.Empty);
+            Assert.That(Queue("CurrentQueue"), Is.Empty);
+            Assert.That(Queue("SacrificedQueue"), Is.Empty);
+            Assert.That(snapshot.Cast<object>().Count(), Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator KnowledgeMergesAuthorizedObservers()
+        {
+            var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var extra = new GameObject("Test observer");
+            var observer = extra.AddComponent(perception.GetType());
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var sourceField = perception.GetType().GetField("_knowledgeSourceId", flags);
+            sourceField.SetValue(observer, "test-observer");
+            var share = service.GetType().GetMethod("TryContribute");
+            try
+            {
+                SetRadius(perception, 1000f);
+                SetRadius(observer, 1000f);
+                yield return WaitForPerception();
+                Assert.That(share.Invoke(service, new object[] { observer }), Is.False);
+                var sources = Array.CreateInstance(perception.GetType(), 2);
+                sources.SetValue(perception, 0);
+                sources.SetValue(observer, 1);
+                service.GetType().GetField("_authorizedSources", flags).SetValue(service, sources);
+                sourceField.SetValue(observer, "");
+                Assert.That(share.Invoke(service, new object[] { observer }), Is.False);
+                sourceField.SetValue(observer, "test-observer");
+                Assert.That(share.Invoke(service, new object[] { perception }), Is.True);
+                service.GetType().GetMethod("RetainContributions").Invoke(service, null);
+                Assert.That(share.Invoke(service, new object[] { observer }), Is.True);
+                var records = Read<IEnumerable>(service, "SystemQueue").Cast<object>().ToArray();
+                var ids = records.Select(record => (string)record.GetType().GetProperty("InstanceId").GetValue(record)).ToArray();
+                Assert.That(ids.Length, Is.GreaterThan(5));
+                Assert.That(ids, Is.EqualTo(ids.Distinct().OrderBy(id => id, StringComparer.Ordinal)));
+                Assert.That(records.All(record => (string)record.GetType().GetProperty("SourceId")
+                    .GetValue(record) == "test-observer"), Is.True);
+                Assert.That(records.Select(record => record.GetType().GetProperty("DefinitionId").GetValue(record))
+                    .Distinct().Count(), Is.LessThan(records.Length));
+                var unavailable = service.GetType().GetMethod("TryMarkUnavailable");
+                Assert.That(unavailable.Invoke(service, new object[] { "" }), Is.False);
+                Assert.That(unavailable.Invoke(service, new object[] { "unknown" }), Is.False);
+                Assert.That(unavailable.Invoke(service, new object[] { ids[0] }), Is.True);
+                Assert.That(unavailable.Invoke(service, new object[] { ids[0] }), Is.False);
+                Assert.That(share.Invoke(service, new object[] { observer }), Is.True);
+                Assert.That(Read<IEnumerable>(service, "SystemQueue").Cast<object>().Count(), Is.EqualTo(ids.Length - 1));
+            }
+            finally
+            {
+                UnityEngine.Object.Destroy(extra);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator EligibilityEvaluatorHandlesIndependentAndCombinedRequirements()
         {
             var capabilities = _player.GetComponent("PlayerCapabilities");

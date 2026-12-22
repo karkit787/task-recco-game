@@ -9033,6 +9033,52 @@ Transform:
   - {fileID: 1032926994}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &1819249216
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1819249218}
+  - component: {fileID: 1819249217}
+  m_Layer: 0
+  m_Name: System Knowledge
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1819249217
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1819249216}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 73c9e302583f455db2396116464d9724, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TaskReccoGame.Recommendations.SystemKnowledgeService
+  _authorizedSources:
+  - {fileID: 1923440119254754055}
+--- !u!4 &1819249218
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1819249216}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1824076265
 GameObject:
   m_ObjectHideFlags: 0
@@ -11083,6 +11129,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::TaskReccoGame.Player.PlayerPerception
   _radius: 10
   _driveMarkerVisibility: 1
+  _knowledgeSourceId: sample-player
 --- !u!114 &1923440119254754056 stripped
 MonoBehaviour:
   m_CorrespondingSourceObject: {fileID: 2700092355791491041, guid: c4c7566049bda2c47b1ee439dd7b56fb, type: 3}
@@ -11214,3 +11261,4 @@ SceneRoots:
   - {fileID: 1071359471}
   - {fileID: 27033633}
   - {fileID: 1414144763}
+  - {fileID: 1819249218}

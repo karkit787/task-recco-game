@@ -10,6 +10,9 @@ namespace TaskReccoGame.Player
     {
         [SerializeField, Min(0f)] private float _radius = 10f;
         [SerializeField] private bool _driveMarkerVisibility;
+        [SerializeField] private string _knowledgeSourceId;
+
+        public string KnowledgeSourceId => _knowledgeSourceId;
 
         private readonly List<WorldObjective> _perceived = new();
         private ReadOnlyCollection<WorldObjective> _readOnlyPerceived;
