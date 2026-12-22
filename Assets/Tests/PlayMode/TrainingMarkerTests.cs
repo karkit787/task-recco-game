@@ -144,7 +144,8 @@ namespace TaskReccoGame.Tests
                 Is.EqualTo(5));
             Assert.That(objectives.Select(objective => Read<ScriptableObject>(objective, "Definition")).Distinct().Count(),
                 Is.EqualTo(1));
-            CollectionAssert.AreEquivalent(new[] { training, square, meadow }, Perceived(perception));
+            var delivery = Objective("DeliverMerchantParcel");
+            CollectionAssert.AreEquivalent(new[] { training, square, meadow, delivery }, Perceived(perception));
             foreach (var objective in objectives)
             {
                 Assert.That(objective.GetComponent<SpriteRenderer>().enabled,
@@ -168,7 +169,7 @@ namespace TaskReccoGame.Tests
 
             SetRadius(perception, 15f);
             yield return WaitForPerception();
-            CollectionAssert.AreEquivalent(objectives, Perceived(perception));
+            CollectionAssert.AreEquivalent(objectives.Append(delivery), Perceived(perception));
 
             var observer = new GameObject("Independent Perception");
             observer.transform.position = south.transform.position;
@@ -176,7 +177,7 @@ namespace TaskReccoGame.Tests
             SetRadius(secondPerception, 1f);
             yield return WaitForPerception();
             CollectionAssert.AreEquivalent(new[] { south }, Perceived(secondPerception));
-            CollectionAssert.AreEquivalent(objectives, Perceived(perception));
+            CollectionAssert.AreEquivalent(objectives.Append(delivery), Perceived(perception));
             Assert.That(training.GetComponent<SpriteRenderer>().enabled, Is.True);
             UnityEngine.Object.Destroy(observer);
 
@@ -190,7 +191,7 @@ namespace TaskReccoGame.Tests
             Assert.That(west.GetComponent<SpriteRenderer>().enabled, Is.True);
             UnityEngine.Object.Destroy(west.gameObject);
             yield return WaitForPerception();
-            CollectionAssert.AreEquivalent(new[] { training, square, meadow, south }, Perceived(perception));
+            CollectionAssert.AreEquivalent(new[] { training, square, meadow, south, delivery }, Perceived(perception));
             AssertRewards(0);
 
             SetRadius(perception, 10f);
@@ -689,6 +690,182 @@ namespace TaskReccoGame.Tests
                 Assert.That(aboveBottom, Is.GreaterThan(belowTop));
                 above = below;
             }
+        }
+
+        [UnityTest]
+        public IEnumerator DeliveryRequiresAcceptancePickupAndFinalDropOff()
+        {
+            var objective = Objective("DeliverMerchantParcel");
+            var pickup = objective.transform.Find("Pickup");
+            var dropOff = objective.transform.Find("DropOff");
+            var requestMarker = objective.transform.Find("Request Marker").GetComponent<SpriteRenderer>();
+            var destinationArrow = dropOff.GetComponent<SpriteRenderer>();
+            var groundParcel = pickup.GetComponent<SpriteRenderer>();
+            var carriedParcel = _player.transform.Find("Carried Parcel").GetComponent<SpriteRenderer>();
+            var animator = _player.GetComponent<Animator>();
+            var normalController = animator.runtimeAnimatorController;
+            Assert.That(carriedParcel.enabled, Is.False);
+            Assert.That(objective.transform.position, Is.EqualTo(pickup.position));
+            Assert.That(requestMarker.transform.position.x, Is.EqualTo(pickup.position.x));
+            Assert.That(requestMarker.transform.position.y, Is.GreaterThan(pickup.position.y));
+            Assert.That(destinationArrow.sprite.pivot, Is.EqualTo(new Vector2(8f, 0f)));
+            var perception = _player.GetComponent("PlayerPerception");
+            var hud = GameObject.Find("Gameplay HUD").transform;
+            var progression = _player.GetComponent("PlayerProgression");
+            int completions = 0;
+            var completed = objective.GetType().GetEvent("Completed");
+            Action<Component> onCompleted = _ => completions++;
+            completed.AddEventHandler(objective, Delegate.CreateDelegate(completed.EventHandlerType,
+                onCompleted.Target, onCompleted.Method));
+
+            yield return MoveTo(dropOff.position);
+            Assert.That(requestMarker.enabled, Is.False);
+            Assert.That(pickup.GetComponent<SpriteRenderer>().enabled, Is.True);
+            Assert.That(destinationArrow.enabled, Is.False);
+            yield return PressE();
+            yield return MoveTo(pickup.position);
+            yield return PressE();
+            Assert.That(Inspected(), Is.SameAs(objective));
+            InspectionButton("Decline").onClick.Invoke();
+            yield return WaitForPerception();
+            Assert.That(Accepted(), Is.Empty);
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("AwaitingPickup"));
+
+            yield return MoveTo(objective.transform.position);
+            Assert.That(Perceived(perception), Has.Member(objective));
+            yield return PressE();
+            Assert.That(Inspected(), Is.SameAs(objective));
+            InspectionButton("Decline").onClick.Invoke();
+            yield return WaitForPerception();
+            Assert.That(Accepted(), Is.Empty);
+            yield return InspectAndAccept(objective);
+            Assert.That(TryAccept(objective), Is.False);
+            Assert.That(TryAccept(Objective("TrainingMarker")), Is.True);
+            Assert.That(TryAccept(Objective("GatherMedicinalHerbs")), Is.True);
+            var row = ActiveRows().GetChild(0);
+            Assert.That(HudText(row, "Instruction"), Is.EqualTo("Pick up parcel at Town Square"));
+            Assert.That(Read<Vector2>(objective, "TrackingDestination"), Is.EqualTo((Vector2)pickup.position));
+            AssertRewards(0);
+
+            yield return MoveTo(dropOff.position);
+            yield return PressE();
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("AwaitingPickup"));
+            yield return MoveTo((Vector2)pickup.position + Vector2.down * 0.9f);
+            yield return PressE();
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("AwaitingPickup"));
+            SetRadius(perception, 0.25f);
+            yield return MoveTo((Vector2)pickup.position + Vector2.down * 0.5f);
+            yield return PressE();
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("AwaitingPickup"));
+            SetRadius(perception, 10f);
+            yield return MoveTo(pickup.position);
+            yield return PressE();
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("CarryingParcel"));
+            Assert.That(destinationArrow.enabled, Is.True);
+            Assert.That(groundParcel.enabled, Is.False);
+            Assert.That(carriedParcel.enabled, Is.True);
+            Assert.That(carriedParcel.sprite, Is.SameAs(groundParcel.sprite));
+            Assert.That(animator.runtimeAnimatorController, Is.TypeOf<AnimatorOverrideController>());
+            Assert.That(HudText(row, "Instruction"), Is.EqualTo("Deliver parcel to West Lane"));
+            Assert.That(Read<Vector2>(objective, "TrackingDestination"), Is.EqualTo((Vector2)dropOff.position));
+            Assert.That(HudText(row, "Navigation/Distance"), Is.EqualTo("Distance: 14.0 units"));
+            Assert.That(Vector3.Dot(row.Find("Navigation/Direction").up, Vector3.left), Is.GreaterThan(0.99f));
+            Assert.That(HudText(hud, "Notification/Text"), Does.Contain("Parcel collected"));
+            yield return PressE();
+            AssertRewards(0);
+            Assert.That(completions, Is.Zero);
+            Vector3 carryOffset = carriedParcel.transform.position - _player.transform.position;
+            SetKeys(Key.A);
+            yield return new WaitForSeconds(0.3f);
+            SetKeys();
+            yield return WaitForPerception();
+            Assert.That(carriedParcel.transform.position - _player.transform.position, Is.EqualTo(carryOffset));
+            Assert.That(_player.GetComponent<SpriteRenderer>().sprite.name, Does.StartWith("carry_"));
+
+            yield return MoveTo(dropOff.position);
+            Assert.That(requestMarker.enabled, Is.False);
+            Assert.That(Accepted(), Has.Member(objective));
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("CarryingParcel"));
+            yield return PressE();
+            Assert.That(destinationArrow.enabled, Is.False);
+            Assert.That(carriedParcel.enabled, Is.False);
+            Assert.That(groundParcel.enabled, Is.False);
+            Assert.That(animator.runtimeAnimatorController, Is.SameAs(normalController));
+            Assert.That(Read<object>(objective, "DeliveryStage").ToString(), Is.EqualTo("Delivered"));
+            Assert.That(Read<object>(objective, "State").ToString(), Is.EqualTo("Completed"));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(20));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(35));
+            Assert.That(completions, Is.EqualTo(1));
+            CollectionAssert.AreEqual(new[] { Objective("TrainingMarker"), Objective("GatherMedicinalHerbs") }, Accepted());
+            Assert.That(HudText(hud, "Notification/Text"), Does.Contain("+20 Coins, +35 Score"));
+            yield return PressE();
+            yield return MoveTo(pickup.position);
+            yield return PressE();
+            yield return MoveTo(objective.transform.position);
+            Assert.That(requestMarker.color, Is.EqualTo(Color.gray));
+            Assert.That(completions, Is.EqualTo(1));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(20));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(35));
+        }
+
+        [UnityTest]
+        public IEnumerator ObjectivePreviewShowsNearbyMarkersAndCompletedStatusWithoutAccepting()
+        {
+            var hud = GameObject.Find("Gameplay HUD").transform;
+            var preview = hud.Find("Objective Preview");
+            var view = hud.GetComponent("ObjectivePreviewView");
+            var training = Objective("TrainingMarker");
+            var perception = _player.GetComponent("PlayerPerception");
+
+            Assert.That(preview.gameObject.activeInHierarchy, Is.False);
+            yield return MoveTo((Vector2)training.transform.position + Vector2.left * 1.2f);
+            Assert.That(preview.gameObject.activeInHierarchy, Is.True);
+            Assert.That(Read<Component>(view, "PreviewedObjective"), Is.SameAs(training));
+            Assert.That(HudText(preview, "Name"), Is.EqualTo("Inspect Training Marker"));
+            Assert.That(HudText(preview, "Details"), Does.Contain("Interaction").And.Contain("Easy").And.Contain("10 Coins, 20 Score"));
+            Assert.That(HudText(preview, "Status"), Is.EqualTo("Available"));
+            Assert.That(hud.Find("Interaction Prompt").gameObject.activeInHierarchy, Is.False);
+            yield return PressE();
+            Assert.That(Inspected(), Is.Null);
+            Assert.That(Accepted(), Is.Empty);
+            AssertRewards(0);
+
+            yield return MoveTo(training.transform.position);
+            yield return PressE();
+            Assert.That(Inspected(), Is.SameAs(training));
+            Assert.That(preview.gameObject.activeInHierarchy, Is.False);
+            InspectionButton("Decline").onClick.Invoke();
+            yield return WaitForPerception();
+            Assert.That(preview.gameObject.activeInHierarchy, Is.True);
+            yield return InspectAndAccept(training);
+            Assert.That(HudText(preview, "Status"), Is.EqualTo("Accepted"));
+            yield return PressE();
+            Assert.That(HudText(preview, "Status"), Is.EqualTo("Completed"));
+            Assert.That(preview.gameObject.activeInHierarchy, Is.True);
+            Assert.That(hud.Find("Interaction Prompt").gameObject.activeInHierarchy, Is.False);
+            yield return PressE();
+            AssertRewards(1);
+
+            SetRadius(perception, 0.25f);
+            yield return MoveTo((Vector2)training.transform.position + Vector2.left * 0.5f);
+            Assert.That(preview.gameObject.activeInHierarchy, Is.False);
+            SetRadius(perception, 10f);
+            yield return MoveTo(new Vector2(-25f, -4f));
+            Assert.That(preview.gameObject.activeInHierarchy, Is.False);
+            yield return MoveTo(training.transform.position);
+            Assert.That(HudText(preview, "Status"), Is.EqualTo("Completed"));
+
+            var collection = Objective("GatherMedicinalHerbs");
+            yield return MoveTo(collection.transform.position);
+            Assert.That(Read<Component>(view, "PreviewedObjective"), Is.SameAs(collection));
+            Assert.That(HudText(preview, "Details"), Does.Contain("Collection").And.Contain("15 Coins, 30 Score"));
+            var delivery = Objective("DeliverMerchantParcel");
+            yield return MoveTo(delivery.transform.position);
+            Assert.That(Read<Component>(view, "PreviewedObjective"), Is.SameAs(delivery));
+            Assert.That(HudText(preview, "Details"), Does.Contain("Town Square").And.Contain("West Lane").And.Contain("20 Coins, 35 Score"));
+            Assert.That(HudText(preview, "Status"), Is.EqualTo("Available"));
+            Assert.That(Accepted(), Is.Empty);
+            AssertRewards(1);
         }
 
         private Component[] Accepted() =>

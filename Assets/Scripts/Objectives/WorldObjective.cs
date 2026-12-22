@@ -15,6 +15,9 @@ namespace TaskReccoGame.Objectives
         [SerializeField] private SpriteRenderer _marker;
         [SerializeField] private Color _completedColor = Color.gray;
 
+        [SerializeField] private DeliveryEndpoint _pickup;
+        [SerializeField] private DeliveryEndpoint _dropOff;
+
         private ObjectiveInstance _instance;
 
         // Gameplay discovery only. Each player builds their own view of this active set.
@@ -25,7 +28,15 @@ namespace TaskReccoGame.Objectives
         public ObjectiveDefinition Definition => _definition;
         public string DisplayName => string.IsNullOrWhiteSpace(_displayNameOverride) ? _definition.DisplayName : _displayNameOverride;
         public Vector2 WorldPosition => transform.position;
-        public Vector2 TrackingDestination => WorldPosition;
+        public DeliveryStage DeliveryStage => _instance?.DeliveryStage ?? DeliveryStage.AwaitingPickup;
+        public DeliveryEndpoint Pickup => _pickup;
+        public DeliveryEndpoint DropOff => _dropOff;
+        private DeliveryEndpoint CurrentEndpoint => DeliveryStage == DeliveryStage.AwaitingPickup ? _pickup : _dropOff;
+        public Vector2 TrackingDestination => CurrentEndpoint != null ? CurrentEndpoint.WorldPosition : WorldPosition;
+        public string TrackingInstruction => CurrentEndpoint != null ? CurrentEndpoint.Instruction : _definition.CompletionInstruction;
+        public int TrackingProgress => _definition.Type == ObjectiveType.Delivery ? (int)DeliveryStage : CollectionProgress;
+        public string InspectionInstruction => _definition.Type == ObjectiveType.Delivery
+            ? $"{_pickup.Instruction}\n{_dropOff.Instruction}" : _definition.CompletionInstruction;
         public ObjectiveState State => _instance?.State ?? ObjectiveState.Available;
         public bool IsAvailable => isActiveAndEnabled && _instance?.State == ObjectiveState.Available;
         public int CollectionProgress => _instance?.CollectionProgress ?? 0;
@@ -42,11 +53,20 @@ namespace TaskReccoGame.Objectives
         {
             if (_definition == null || string.IsNullOrWhiteSpace(_definition.Id) ||
                 string.IsNullOrWhiteSpace(_instanceId) ||
-                (_definition.Type != ObjectiveType.Interaction && _definition.Type != ObjectiveType.Collection) ||
+                (_definition.Type != ObjectiveType.Interaction && _definition.Type != ObjectiveType.Collection && _definition.Type != ObjectiveType.Delivery) ||
                 (_definition.Type == ObjectiveType.Collection && _definition.RequiredQuantity <= 0) ||
                 _definition.CoinReward < 0 || _definition.ScoreReward < 0)
             {
-                Debug.LogError("WorldObjective requires a valid Interaction or Collection definition and instance ID.", this);
+                Debug.LogError("WorldObjective requires a valid supported definition and instance ID.", this);
+                enabled = false;
+                return;
+            }
+
+            if (_definition.Type == ObjectiveType.Delivery &&
+                (_pickup == null || _dropOff == null || _pickup.Objective != this || _dropOff.Objective != this ||
+                 !_pickup.IsPickup || _dropOff.IsPickup))
+            {
+                Debug.LogError("Delivery requires assigned pickup and drop-off endpoints.", this);
                 enabled = false;
                 return;
             }
@@ -96,6 +116,19 @@ namespace TaskReccoGame.Objectives
             Debug.Log($"{DisplayName}: {CollectionProgress}/{RequiredQuantity}", this);
             TryComplete(player);
             return true;
+        }
+
+        internal bool IsEligibleEndpoint(DeliveryEndpoint endpoint) =>
+            IsAvailable && _definition.Type == ObjectiveType.Delivery && CurrentEndpoint == endpoint;
+
+        internal bool TryDeliveryInteraction(PlayerProgression player, DeliveryEndpoint endpoint)
+        {
+            if (!IsEligibleEndpoint(endpoint) || !IsAcceptedBy(player))
+            {
+                return false;
+            }
+
+            return endpoint.IsPickup ? _instance.TryPickup() : TryComplete(player);
         }
 
         private bool TryComplete(PlayerProgression player)

@@ -1,4 +1,5 @@
 using TaskReccoGame.Player;
+using TaskReccoGame.Objectives;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -40,18 +41,24 @@ namespace TaskReccoGame.UI
                 return;
             }
 
+            _title.text = objective.DisplayName;
+            _details.text = FormatDetails(objective);
+            UpdateDistance();
+            _decline.Select();
+        }
+
+        internal static string FormatDetails(WorldObjective objective)
+        {
             var definition = objective.Definition;
             var requirements = definition.CapabilityRequirements;
-            _title.text = objective.DisplayName;
-            _details.text = $"{definition.Type} · {definition.Difficulty}\n{definition.CompletionInstruction}\n" +
+            string details = $"{definition.Type} · {definition.Difficulty}\n{objective.InspectionInstruction}\n" +
                 $"Reward: {definition.CoinReward} Coins, {definition.ScoreReward} Score";
             if (requirements.MovementLevel > 0 || requirements.CombatLevel > 0 || !string.IsNullOrWhiteSpace(requirements.EquipmentId))
             {
                 string equipment = string.IsNullOrWhiteSpace(requirements.EquipmentId) ? "None" : requirements.EquipmentId;
-                _details.text += $"\nRequirements: Movement {requirements.MovementLevel}, Combat {requirements.CombatLevel}, Equipment {equipment}";
+                details += $"\nRequirements: Movement {requirements.MovementLevel}, Combat {requirements.CombatLevel}, Equipment {equipment}";
             }
-            UpdateDistance();
-            _decline.Select();
+            return details;
         }
 
         private void LateUpdate()

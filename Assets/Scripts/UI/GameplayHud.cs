@@ -37,7 +37,7 @@ namespace TaskReccoGame.UI
             _prompt.transform.parent.gameObject.SetActive(target != null);
             if (target != null)
             {
-                string text = target is CollectibleResource ? "E — Collect herb" :
+                string text = target is DeliveryEndpoint endpoint ? (endpoint.IsPickup ? "E - Collect parcel" : "E - Deliver parcel") : target is CollectibleResource ? "E — Collect herb" :
                     _interaction.IsAccepted(target.Objective) ? "E — Complete objective" : "E — Inspect objective";
                 if (_prompt.text != text)
                 {
@@ -60,7 +60,7 @@ namespace TaskReccoGame.UI
         {
             if (objective.IsAvailable)
             {
-                Show($"Resource collected ({objective.CollectionProgress}/{objective.RequiredQuantity})");
+                Show(objective.Definition.Type == ObjectiveType.Delivery ? $"Parcel collected.\n{objective.TrackingInstruction}" : $"Resource collected ({objective.CollectionProgress}/{objective.RequiredQuantity})");
             }
         }
 

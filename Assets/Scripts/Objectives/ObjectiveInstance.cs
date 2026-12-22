@@ -7,6 +7,19 @@ namespace TaskReccoGame.Objectives
         public ObjectiveDefinition Definition { get; }
         public ObjectiveState State { get; private set; } = ObjectiveState.Available;
         public int CollectionProgress { get; private set; }
+        public DeliveryStage DeliveryStage { get; private set; }
+
+        internal bool TryPickup()
+        {
+            if (Definition.Type != ObjectiveType.Delivery || State != ObjectiveState.Available ||
+                DeliveryStage != DeliveryStage.AwaitingPickup)
+            {
+                return false;
+            }
+
+            DeliveryStage = DeliveryStage.CarryingParcel;
+            return true;
+        }
 
         public ObjectiveInstance(ObjectiveDefinition definition)
         {
@@ -15,11 +28,15 @@ namespace TaskReccoGame.Objectives
 
         public bool TryComplete()
         {
-            if (State != ObjectiveState.Available || CollectionProgress < Definition.RequiredQuantity)
+            if (State != ObjectiveState.Available || CollectionProgress < Definition.RequiredQuantity || (Definition.Type == ObjectiveType.Delivery && DeliveryStage != DeliveryStage.CarryingParcel))
             {
                 return false;
             }
 
+            if (Definition.Type == ObjectiveType.Delivery)
+            {
+                DeliveryStage = DeliveryStage.Delivered;
+            }
             State = ObjectiveState.Completed;
             return true;
         }

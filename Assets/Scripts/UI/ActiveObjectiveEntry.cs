@@ -26,12 +26,12 @@ namespace TaskReccoGame.UI
 
         internal void Refresh(Vector2 playerPosition)
         {
-            int count = Objective.CollectionProgress;
+            int count = Objective.TrackingProgress;
             if (count != _displayedProgress)
             {
                 _displayedProgress = count;
                 int required = Objective.RequiredQuantity;
-                string instruction = Objective.Definition.CompletionInstruction;
+                string instruction = Objective.TrackingInstruction;
                 _instruction.text = required > 0 ? $"{instruction}: {count}/{required}" : instruction;
                 if (required > 0)
                 {

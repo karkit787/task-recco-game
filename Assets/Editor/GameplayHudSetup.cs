@@ -48,6 +48,16 @@ namespace TaskReccoGame.Editor
             var root = roots.SingleOrDefault(item => item.name == CanvasName);
             if (root != null && root.TryGetComponent<ActiveObjectivesTracker>(out _))
             {
+                if (!root.TryGetComponent<ObjectivePreviewView>(out _))
+                {
+                    var existingPlayer = roots.Select(item => item.GetComponent<PlayerInteraction>())
+                        .Single(component => component != null);
+                    CreatePreview((RectTransform)root.transform, existingPlayer, TMP_Settings.defaultFontAsset,
+                        FindWorldCamera(roots));
+                    EditorSceneManager.MarkSceneDirty(scene);
+                    if (!EditorSceneManager.SaveScene(scene))
+                        throw new InvalidOperationException($"Could not save {ScenePath}.");
+                }
                 return;
             }
 
@@ -93,6 +103,7 @@ namespace TaskReccoGame.Editor
 
             Bind(root.GetComponent<GameplayHud>(), ("_interaction", player), ("_activeObjectives", active));
             CreateTracker(rect, active, font);
+            CreatePreview(rect, player, font, FindWorldCamera(roots));
             CreateInspection(rect, player, font);
             NameInteractionMarkers(roots);
             Canvas.ForceUpdateCanvases();
@@ -203,6 +214,32 @@ namespace TaskReccoGame.Editor
             stroke.sizeDelta = new Vector2(2.5f, length);
             stroke.localRotation = Quaternion.Euler(0f, 0f, rotation);
             AddBackground(stroke, _accentColor);
+        }
+
+        private static UnityEngine.Camera FindWorldCamera(GameObject[] roots) =>
+            roots.SelectMany(root => root.GetComponentsInChildren<UnityEngine.Camera>(true))
+                .Single(camera => camera.CompareTag("MainCamera"));
+
+        private static void CreatePreview(RectTransform root, PlayerInteraction player, TMP_FontAsset font,
+            UnityEngine.Camera camera)
+        {
+            if (font == null || player.GetComponent<PlayerPerception>() == null)
+                throw new InvalidOperationException("Objective previews require the existing font and player perception.");
+
+            var panel = Panel(root, "Objective Preview", new Vector2(0.5f, 0.5f), Vector2.zero, 360f);
+            panel.pivot = new Vector2(0.5f, 0f);
+            panel.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(14, 14, 10, 10);
+            var title = Label(panel, font, "Name", 25f, _textColor);
+            title.fontStyle = FontStyles.Bold;
+            var status = Label(panel, font, "Status", 20f, _accentColor);
+            status.fontStyle = FontStyles.Bold;
+            var details = Label(panel, font, "Details", 21f, _textColor);
+            Bind(Undo.AddComponent<ObjectivePreviewView>(root.gameObject),
+                ("_perception", player.GetComponent<PlayerPerception>()), ("_interaction", player),
+                ("_worldCamera", camera), ("_canvas", root), ("_panel", panel),
+                ("_title", title), ("_status", status), ("_details", details));
+            panel.gameObject.SetActive(false);
+            Undo.RegisterCreatedObjectUndo(panel.gameObject, "Create Objective Preview");
         }
 
         private static void CreateInspection(RectTransform root, PlayerInteraction player, TMP_FontAsset font)

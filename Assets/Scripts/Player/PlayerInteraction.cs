@@ -142,8 +142,8 @@ namespace TaskReccoGame.Player
                 }
 
                 bool accepted = IsAccepted(target.Objective);
-                if (target is CollectibleResource ? !accepted :
-                    accepted && target.Objective.Definition.Type == ObjectiveType.Collection)
+                if (target is WorldObjective ?
+                    accepted && target.Objective.Definition.Type != ObjectiveType.Interaction : !accepted)
                 {
                     continue;
                 }
