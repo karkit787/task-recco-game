@@ -11,6 +11,9 @@ namespace TaskReccoGame.Objectives
         [SerializeField] private string _resourceId;
         [SerializeField] private WorldObjective _objective;
 
+        [SerializeField] private string _resourceName = "herb";
+        public string ResourceName => _resourceName;
+
         private SpriteRenderer _renderer;
         private Collider2D _trigger;
 

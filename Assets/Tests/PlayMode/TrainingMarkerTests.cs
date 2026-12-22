@@ -49,6 +49,134 @@ namespace TaskReccoGame.Tests
         }
 
         [UnityTest]
+        public IEnumerator EligibilityEvaluatorHandlesIndependentAndCombinedRequirements()
+        {
+            var capabilities = _player.GetComponent("PlayerCapabilities");
+            var progression = _player.GetComponent("PlayerProgression");
+            var service = _player.GetComponent("PlayerUpgradeService");
+            var assembly = capabilities.GetType().Assembly;
+            var requirementsType = assembly.GetType("TaskReccoGame.Objectives.ObjectiveCapabilityRequirements");
+            var evaluator = assembly.GetType("TaskReccoGame.Objectives.ObjectiveEligibilityEvaluator");
+            var evaluate = evaluator.GetMethod("Evaluate", new[] { capabilities.GetType(), requirementsType });
+            var requirement = Activator.CreateInstance(requirementsType);
+            bool Eligible() {
+                var result = evaluate.Invoke(null, new[] { (object)capabilities, requirement });
+                return (bool)result.GetType().GetProperty("IsEligible").GetValue(result);
+            }
+            void Require(string field, int level) =>
+                requirementsType.GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                    .SetValue(requirement, level);
+            Assert.That(Eligible(), Is.True);
+            Require("_combatLevel", -1);
+            Assert.That(Eligible(), Is.False);
+            Require("_combatLevel", 2);
+            Require("_armourLevel", 2);
+            Assert.That(Eligible(), Is.False);
+            progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 120 });
+            var purchase = service.GetType().GetMethod("TryPurchase");
+            var capabilityType = purchase.GetParameters()[0].ParameterType;
+            object combat = Enum.Parse(capabilityType, "Combat");
+            object armour = Enum.Parse(capabilityType, "Armour");
+            Assert.That(purchase.Invoke(service, new object[] { combat, 1, null }), Is.True);
+            Assert.That(Eligible(), Is.False);
+            Assert.That(purchase.Invoke(service, new object[] { armour, 1, null }), Is.True);
+            Assert.That(Eligible(), Is.True);
+            Assert.That(purchase.Invoke(service, new object[] { combat, 2, null }), Is.True);
+            Assert.That(Eligible(), Is.True);
+            Assert.That(Read<int>(progression, "Coins"), Is.Zero);
+            Assert.That(Accepted(), Is.Empty);
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator AdvancedObjectivesRejectDirectAcceptanceUntilUpgraded()
+        {
+            var collection = Objective("GatherCrystalShards");
+            var combat = Objective("ClearRedSlimes");
+            var delivery = Objective("UrgentTownDelivery");
+            var progression = _player.GetComponent("PlayerProgression");
+            var service = _player.GetComponent("PlayerUpgradeService");
+            var purchase = service.GetType().GetMethod("TryPurchase");
+            var capabilityType = purchase.GetParameters()[0].ParameterType;
+            foreach (var objective in new[] { collection, combat, delivery })
+                Assert.That(TryAccept(objective), Is.False);
+            var crystals = collection.GetComponentsInChildren<Component>()
+                .Where(item => item != null && item.GetType().Name == "CollectibleResource").ToArray();
+            var enemies = combat.GetComponentsInChildren<Component>()
+                .Where(item => item != null && item.GetType().Name == "EnemyHealth").ToArray();
+            var pickup = Read<Component>(delivery, "Pickup");
+            var drop = Read<Component>(delivery, "DropOff");
+            Assert.That(crystals.All(item => item.GetComponent<SpriteRenderer>().enabled), Is.True);
+            Assert.That(enemies.All(item => item.GetComponent<SpriteRenderer>().enabled), Is.True);
+            foreach (var target in crystals.Concat(enemies).Concat(new[] { collection, combat, delivery, drop }))
+                Assert.That(Physics2D.OverlapCircleAll(target.transform.position, 0.3f, LayerMask.GetMask("Default"))
+                    .Any(collider => !collider.isTrigger), Is.False, target.name);
+            foreach (var enemy in enemies)
+                Assert.That(enemy.GetType().GetMethod("TryDamage").Invoke(enemy, new object[] { progression, 100 }), Is.False);
+            yield return MoveTo(crystals[0].transform.position);
+            yield return PressE();
+            Assert.That(Read<bool>(crystals[0], "IsCollected"), Is.False);
+            yield return MoveTo(pickup.transform.position);
+            yield return PressE();
+            Assert.That(Read<object>(delivery, "DeliveryStage").ToString(), Is.EqualTo("AwaitingPickup"));
+            InspectionButton("Decline").onClick.Invoke();
+            yield return MoveTo(collection.transform.position);
+            yield return PressE();
+            Assert.That(Inspected(), Is.SameAs(collection));
+            Assert.That(Perceived(_player.GetComponent("PlayerPerception")), Has.Member(collection));
+            Assert.That(InspectionButton("Accept").interactable, Is.False);
+            InspectionButton("Accept").onClick.Invoke();
+            Assert.That(Accepted(), Is.Empty);
+            InspectionButton("Decline").onClick.Invoke();
+            progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 70 });
+            foreach (string type in new[] { "Gathering", "Combat", "Movement" })
+                Assert.That(purchase.Invoke(service, new object[] { Enum.Parse(capabilityType, type), 1, null }), Is.True);
+            Assert.That(Accepted(), Is.Empty);
+            yield return WaitForPerception();
+            yield return InspectAndAccept(collection);
+            Assert.That(TryAccept(collection), Is.False);
+            foreach (var objective in new[] { combat, delivery })
+            {
+                Assert.That(TryAccept(objective), Is.True);
+                Assert.That(TryAccept(objective), Is.False);
+            }
+            Assert.That(Accepted().Length, Is.EqualTo(3));
+            Assert.That(crystals.Length, Is.EqualTo(4));
+            Assert.That(crystals.Select(item => Read<string>(item, "ResourceId")).Distinct().Count(), Is.EqualTo(4));
+            foreach (var crystal in crystals)
+            {
+                Assert.That(crystal.GetComponent<SpriteRenderer>().enabled, Is.True);
+                yield return MoveTo(crystal.transform.position);
+                yield return PressE();
+                Assert.That(Read<bool>(crystal, "IsCollected"), Is.True);
+            }
+            Assert.That(Read<int>(collection, "CollectionProgress"), Is.EqualTo(4));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(45));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(70));
+            Assert.That(TryAccept(collection), Is.False);
+            Assert.That(enemies.Length, Is.EqualTo(3));
+            foreach (var enemy in enemies)
+            {
+                Assert.That(Read<int>(enemy, "MaxHealth"), Is.EqualTo(5));
+                var hit = enemy.GetType().GetMethod("TryDamage");
+                for (int i = 0; i < 3; i++)
+                    Assert.That(hit.Invoke(enemy, new object[] { progression, Read<int>(_player.GetComponent("PlayerCombat"), "EffectiveDamage") }), Is.True);
+                Assert.That(hit.Invoke(enemy, new object[] { progression, Read<int>(_player.GetComponent("PlayerCombat"), "EffectiveDamage") }), Is.False);
+            }
+            Assert.That(Read<int>(combat, "DefeatProgress"), Is.EqualTo(3));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(100));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(160));
+            yield return MoveTo(pickup.transform.position);
+            yield return PressE();
+            Assert.That(Read<Vector2>(delivery, "TrackingDestination"), Is.EqualTo((Vector2)drop.transform.position));
+            yield return MoveTo(drop.transform.position);
+            yield return PressE();
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(140));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(225));
+            Assert.That(Accepted(), Is.Empty);
+        }
+
+        [UnityTest]
         public IEnumerator UpgradePurchasesAreValidatedAndApplyStats()
         {
             var capabilities = _player.GetComponent("PlayerCapabilities");
@@ -352,7 +480,7 @@ namespace TaskReccoGame.Tests
             Assert.That(objectives.Select(objective => Read<ScriptableObject>(objective, "Definition")).Distinct().Count(),
                 Is.EqualTo(1));
             var delivery = Objective("DeliverMerchantParcel");
-            CollectionAssert.AreEquivalent(new[] { training, square, meadow, delivery }, Perceived(perception));
+            CollectionAssert.AreEquivalent(new[] { training, square, meadow, delivery, Objective("UrgentTownDelivery") }, Perceived(perception));
             foreach (var objective in objectives)
             {
                 Assert.That(objective.GetComponent<SpriteRenderer>().enabled,
@@ -376,7 +504,7 @@ namespace TaskReccoGame.Tests
 
             SetRadius(perception, 15f);
             yield return WaitForPerception();
-            CollectionAssert.AreEquivalent(objectives.Append(delivery), Perceived(perception));
+            CollectionAssert.AreEquivalent(objectives.Append(delivery).Append(Objective("UrgentTownDelivery")), Perceived(perception));
 
             var observer = new GameObject("Independent Perception");
             observer.transform.position = south.transform.position;
@@ -384,7 +512,7 @@ namespace TaskReccoGame.Tests
             SetRadius(secondPerception, 1f);
             yield return WaitForPerception();
             CollectionAssert.AreEquivalent(new[] { south }, Perceived(secondPerception));
-            CollectionAssert.AreEquivalent(objectives.Append(delivery), Perceived(perception));
+            CollectionAssert.AreEquivalent(objectives.Append(delivery).Append(Objective("UrgentTownDelivery")), Perceived(perception));
             Assert.That(training.GetComponent<SpriteRenderer>().enabled, Is.True);
             UnityEngine.Object.Destroy(observer);
 
@@ -398,7 +526,7 @@ namespace TaskReccoGame.Tests
             Assert.That(west.GetComponent<SpriteRenderer>().enabled, Is.True);
             UnityEngine.Object.Destroy(west.gameObject);
             yield return WaitForPerception();
-            CollectionAssert.AreEquivalent(new[] { training, square, meadow, south, delivery }, Perceived(perception));
+            CollectionAssert.AreEquivalent(new[] { training, square, meadow, south, delivery, Objective("UrgentTownDelivery") }, Perceived(perception));
             AssertRewards(0);
 
             SetRadius(perception, 10f);
@@ -1644,9 +1772,3 @@ namespace TaskReccoGame.Tests
         }
     }
 }
-
-
-
-
-
-

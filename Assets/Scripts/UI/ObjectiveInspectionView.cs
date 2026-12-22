@@ -1,6 +1,7 @@
 using TaskReccoGame.Player;
 using TaskReccoGame.Objectives;
 using TMPro;
+using TaskReccoGame.Progression;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -42,7 +43,7 @@ namespace TaskReccoGame.UI
             }
 
             _title.text = objective.DisplayName;
-            _details.text = FormatDetails(objective);
+            RefreshEligibility(objective);
             UpdateDistance();
             _decline.Select();
         }
@@ -50,21 +51,41 @@ namespace TaskReccoGame.UI
         internal static string FormatDetails(WorldObjective objective)
         {
             var definition = objective.Definition;
-            var requirements = definition.CapabilityRequirements;
             string details = $"{definition.Type} · {definition.Difficulty}\n{objective.InspectionInstruction}\n" +
                 $"Reward: {definition.CoinReward} Coins, {definition.ScoreReward} Score";
-            if (requirements.MovementLevel > 0 || requirements.CombatLevel > 0 || !string.IsNullOrWhiteSpace(requirements.EquipmentId))
-            {
-                string equipment = string.IsNullOrWhiteSpace(requirements.EquipmentId) ? "None" : requirements.EquipmentId;
-                details += $"\nRequirements: Movement {requirements.MovementLevel}, Combat {requirements.CombatLevel}, Equipment {equipment}";
-            }
             return details;
+        }
+
+        private void RefreshEligibility(WorldObjective objective)
+        {
+            var capabilities = _interaction.GetComponent<PlayerCapabilities>();
+            var result = ObjectiveEligibilityEvaluator.Evaluate(capabilities, objective.Definition);
+            string details = FormatDetails(objective);
+            foreach (var requirement in result.Requirements)
+            {
+                details += $"\n{requirement.Type} Level {requirement.RequiredLevel} required — current {requirement.CurrentLevel} ({(requirement.IsSatisfied ? "Met" : "Missing")})";
+                if (!requirement.IsSatisfied)
+                {
+                    string merchant = requirement.Type switch
+                    {
+                        CapabilityType.Gathering => "Herbalist",
+                        _ => "Blacksmith"
+                    };
+                    details += $"\nVisit the {merchant} to upgrade {capabilities?.GetDefinition(requirement.Type)?.DisplayName ?? requirement.Type.ToString()}.";
+                }
+            }
+            if (result.HasUnsupportedEquipment)
+                details += "\nUnsupported equipment requirement.";
+            details += result.IsEligible ? "\nStatus: Eligible" : "\nStatus: Requirements not met";
+            _details.text = details;
+            _accept.interactable = result.IsEligible;
         }
 
         private void LateUpdate()
         {
             if (_panel.activeSelf)
             {
+                if (_interaction.InspectedObjective != null) RefreshEligibility(_interaction.InspectedObjective);
                 UpdateDistance();
             }
         }
@@ -80,3 +101,4 @@ namespace TaskReccoGame.UI
         }
     }
 }
+

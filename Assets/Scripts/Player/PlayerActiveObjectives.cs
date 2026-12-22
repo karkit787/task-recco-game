@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using TaskReccoGame.Objectives;
 using UnityEngine;
+using TaskReccoGame.Progression;
 
 namespace TaskReccoGame.Player
 {
@@ -22,7 +23,8 @@ namespace TaskReccoGame.Player
         // Callers validate the acceptance source. This model owns the player-specific membership rules.
         public bool TryAccept(WorldObjective objective)
         {
-            if (!isActiveAndEnabled || objective == null || !objective.IsAvailable || !_ids.Add(objective.InstanceId))
+            if (!isActiveAndEnabled || objective == null || !objective.IsAvailable ||
+                !ObjectiveEligibilityEvaluator.Evaluate(GetComponent<PlayerCapabilities>(), objective.Definition).IsEligible || !_ids.Add(objective.InstanceId))
             {
                 return false;
             }
@@ -64,3 +66,4 @@ namespace TaskReccoGame.Player
         }
     }
 }
+

@@ -22,9 +22,7 @@ namespace TaskReccoGame.Progression
             requiredLevel >= 0 && GetLevel(type) >= requiredLevel;
 
         public bool MeetsRequirements(ObjectiveCapabilityRequirements requirements) =>
-            MeetsRequirement(CapabilityType.Movement, requirements.MovementLevel) &&
-            MeetsRequirement(CapabilityType.Combat, requirements.CombatLevel) &&
-            MeetsRequirement(CapabilityType.Gathering, requirements.GatheringLevel);
+            ObjectiveEligibilityEvaluator.Evaluate(this, requirements).IsEligible;
 
         public UpgradeDefinition GetDefinition(CapabilityType type)
         {
@@ -53,4 +51,6 @@ namespace TaskReccoGame.Progression
         internal void NotifyChanged() => Changed?.Invoke();
     }
 }
+
+
 

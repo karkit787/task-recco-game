@@ -133,7 +133,7 @@ namespace TaskReccoGame.Player
             var objective = InspectedObjective;
             if (objective != null && !IsAccepted(objective) && FindTarget(objective) != null)
             {
-                _activeObjectives.TryAccept(objective);
+                if (!_activeObjectives.TryAccept(objective)) return;
             }
             CloseInspection();
         }
@@ -209,4 +209,5 @@ namespace TaskReccoGame.Player
         }
     }
 }
+
 

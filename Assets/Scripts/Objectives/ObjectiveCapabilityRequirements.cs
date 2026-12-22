@@ -11,9 +11,12 @@ namespace TaskReccoGame.Objectives
         [SerializeField] private string _equipmentId;
 
         [SerializeField, Min(0)] private int _gatheringLevel;
+        [SerializeField, Min(0)] private int _armourLevel;
+        public int ArmourLevel => _armourLevel;
         public int GatheringLevel => _gatheringLevel;
         public int MovementLevel => _movementLevel;
         public int CombatLevel => _combatLevel;
         public string EquipmentId => _equipmentId;
     }
 }
+
