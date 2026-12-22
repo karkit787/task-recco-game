@@ -868,6 +868,473 @@ namespace TaskReccoGame.Tests
             AssertRewards(1);
         }
 
+        [UnityTest]
+        public IEnumerator CombatAttackUsesFourDirectionsAndOnePressPerSwing()
+        {
+            var combat = _player.GetComponent("PlayerCombat");
+            var animator = _player.GetComponent<Animator>();
+            Assert.That(combat, Is.Not.Null);
+            foreach (var pair in new[]
+            {
+                (Key.W, Vector2.up, "AttackUp"), (Key.S, Vector2.down, "AttackDown"),
+                (Key.A, Vector2.left, "AttackLeft"), (Key.D, Vector2.right, "AttackRight")
+            })
+            {
+                yield return Face(pair.Item1);
+                int before = Read<int>(combat, "AttackCount");
+                SetKeys(Key.Space);
+                yield return null;
+                yield return null;
+                Assert.That(Read<bool>(combat, "IsAttacking"), Is.True);
+                Assert.That(Read<Vector2>(combat, "AttackDirection"), Is.EqualTo(pair.Item2));
+                Assert.That(animator.GetCurrentAnimatorStateInfo(0).IsName(pair.Item3), Is.True);
+                if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                {
+                    yield return new WaitForSeconds(0.16f);
+                    CaptureCombatCamera($"refinement-{pair.Item3}");
+                }
+                yield return new WaitForSeconds(0.65f);
+                Assert.That(Read<int>(combat, "AttackCount"), Is.EqualTo(before + 1));
+                Assert.That(Read<bool>(combat, "IsAttacking"), Is.False);
+                Assert.That(animator.GetCurrentAnimatorStateInfo(0).IsName("Idle"), Is.True);
+                SetKeys();
+                yield return null;
+            }
+            AssertRewards(0);
+        }
+
+        [UnityTest]
+        public IEnumerator CombatEnemiesRequireAcceptanceAndDefeatsRewardOnlyFinalEnemy()
+        {
+            var objective = Objective("ClearForestSlimes");
+            var combat = _player.GetComponent("PlayerCombat");
+            var enemies = objective.GetComponentsInChildren<Component>()
+                .Where(component => component != null && component.GetType().Name == "EnemyHealth").ToArray();
+            Assert.That(enemies.Length, Is.EqualTo(3));
+            Assert.That(enemies.Select(enemy => Read<string>(enemy, "InstanceId")).Distinct().Count(), Is.EqualTo(3));
+            foreach (var enemy in enemies)
+            {
+                Assert.That(Read<int>(enemy, "CurrentHealth"), Is.EqualTo(3));
+                // Isolate the original offensive progression regression from reciprocal combat.
+                SetPrivate(enemy.GetComponent("EnemyBehaviour"), "_detectionRadius", 0f);
+                Assert.That(enemy.GetComponent<Animator>().GetCurrentAnimatorStateInfo(0).IsName("Idle"), Is.True);
+            }
+
+            yield return MoveTo(objective.transform.position);
+            Assert.That(Perceived(_player.GetComponent("PlayerPerception")), Has.Member(objective));
+            yield return PressE();
+            Assert.That(Inspected(), Is.SameAs(objective));
+            int attacks = Read<int>(combat, "AttackCount");
+            yield return Swing();
+            Assert.That(Read<int>(combat, "AttackCount"), Is.EqualTo(attacks));
+            InspectionButton("Decline").onClick.Invoke();
+            yield return WaitForPerception();
+            Assert.That(Accepted(), Is.Empty);
+
+            yield return Face(Key.D);
+            yield return MoveTo((Vector2)enemies[0].transform.position + Vector2.left * 0.65f);
+            yield return Swing();
+            Assert.That(Read<int>(enemies[0], "CurrentHealth"), Is.EqualTo(3));
+            Assert.That(Read<int>(objective, "DefeatProgress"), Is.Zero);
+
+            yield return MoveTo(objective.transform.position);
+            yield return InspectAndAccept(objective);
+            Assert.That(TryAccept(Objective("TrainingMarker")), Is.True);
+            var row = ActiveRows().GetChild(0);
+            Assert.That(HudText(row, "Instruction"), Does.Contain("0/3"));
+            Assert.That(Read<Vector2>(objective, "TrackingDestination"), Is.EqualTo((Vector2)objective.transform.position));
+            var progression = _player.GetComponent("PlayerProgression");
+            var first = enemies[0];
+
+            yield return Face(Key.D);
+            yield return MoveTo((Vector2)first.transform.position + Vector2.left * 2f);
+            yield return Swing();
+            Assert.That(Read<int>(first, "CurrentHealth"), Is.EqualTo(3));
+            yield return MoveTo((Vector2)first.transform.position + Vector2.right * 0.6f);
+            yield return Swing();
+            Assert.That(Read<int>(first, "CurrentHealth"), Is.EqualTo(3));
+
+            var barrier = new GameObject("Melee test barrier");
+            barrier.transform.position = first.transform.position + Vector3.left * 0.3f;
+            barrier.AddComponent<BoxCollider2D>().size = new Vector2(0.1f, 2f);
+            yield return MoveTo((Vector2)first.transform.position + Vector2.left * 0.65f);
+            yield return Swing();
+            Assert.That(Read<int>(first, "CurrentHealth"), Is.EqualTo(3));
+            UnityEngine.Object.Destroy(barrier);
+            yield return WaitForPerception();
+
+            int defeats = 0;
+            foreach (var enemy in enemies)
+                enemy.GetType().GetEvent("Defeated").AddEventHandler(enemy, (Action)(() => defeats++));
+
+            var extra = new GameObject("Extra enemy trigger") { layer = first.gameObject.layer };
+            extra.transform.SetParent(first.transform, false);
+            extra.AddComponent<CircleCollider2D>().isTrigger = true;
+            yield return MoveTo((Vector2)first.transform.position + Vector2.left * 0.6f);
+            SetKeys(Key.Space);
+            yield return null;
+            yield return null;
+            Assert.That(Read<int>(first, "CurrentHealth"), Is.EqualTo(3), "Damage must wait for the active frame.");
+            yield return new WaitForSeconds(0.21f);
+            Assert.That(Read<int>(first, "CurrentHealth"), Is.EqualTo(2));
+            Assert.That(Read<string>(first.GetComponent("EnemyBehaviour"), "AnimationState"), Is.EqualTo("Hurt"));
+            Assert.That(first.GetComponent<Animator>().GetCurrentAnimatorStateInfo(0).IsName("Hurt"), Is.True);
+            SetKeys();
+            yield return null;
+            SetKeys(Key.Space);
+            yield return null;
+            SetKeys();
+            yield return new WaitForSeconds(0.5f);
+            Assert.That(Read<int>(first, "CurrentHealth"), Is.EqualTo(2));
+
+            int completions = 0;
+            var completed = objective.GetType().GetEvent("Completed");
+            Action<Component> onCompleted = _ => completions++;
+            completed.AddEventHandler(objective, Delegate.CreateDelegate(completed.EventHandlerType,
+                onCompleted.Target, onCompleted.Method));
+
+            for (int i = 0; i < enemies.Length; i++)
+            {
+                var enemy = enemies[i];
+                while (Read<int>(enemy, "CurrentHealth") > 0)
+                {
+                    int before = Read<int>(enemy, "CurrentHealth");
+                    yield return MoveTo((Vector2)enemy.transform.position + Vector2.left * 0.6f);
+                    yield return Swing();
+                    Assert.That(Read<int>(enemy, "CurrentHealth"), Is.EqualTo(before - 1));
+                }
+                Assert.That(Read<bool>(enemy, "IsDefeated"), Is.True);
+                Assert.That(Read<string>(enemy.GetComponent("EnemyBehaviour"), "AnimationState"), Is.EqualTo("Death"));
+                Assert.That(enemy.GetComponent<Animator>().GetCurrentAnimatorStateInfo(0).IsName("Death"), Is.True);
+                Assert.That(defeats, Is.EqualTo(i + 1));
+                Assert.That((bool)enemy.GetType().GetMethod("TryDamage").Invoke(enemy, new object[] { progression, 1 }), Is.False);
+                Assert.That(enemy.GetComponentsInChildren<Collider2D>().All(collider => !collider.enabled), Is.True);
+                Assert.That(Read<int>(objective, "DefeatProgress"), Is.EqualTo(i + 1));
+                if (i < enemies.Length - 1)
+                {
+                    Assert.That(HudText(row, "Instruction"), Does.Contain($"{i + 1}/3"));
+                    yield return MoveTo(new Vector2(-25f, -4f));
+                    Assert.That(Accepted(), Has.Member(objective));
+                    Assert.That(objective.GetComponent<SpriteRenderer>().enabled, Is.False);
+                    Assert.That(HudText(row, "Instruction"), Does.Contain($"{i + 1}/3"));
+                    AssertRewards(0);
+                }
+            }
+
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(30));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(50));
+            Assert.That(completions, Is.EqualTo(1));
+            CollectionAssert.AreEqual(new[] { Objective("TrainingMarker") }, Accepted());
+            Assert.That(objective.GetComponent<SpriteRenderer>().color, Is.EqualTo(Color.gray));
+            yield return MoveTo((Vector2)enemies[2].transform.position + Vector2.left * 0.6f);
+            yield return Swing();
+            Assert.That(completions, Is.EqualTo(1));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(30));
+            Assert.That(enemies.All(enemy => !enemy.GetComponent<SpriteRenderer>().enabled), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator CombatEnemyWandersAndAttackIsBlockedWhileCarryingParcel()
+        {
+            var enemy = Objective("ClearForestSlimes").transform.Find("Slime01");
+            Vector3 initial = enemy.position;
+            yield return new WaitForSeconds(1.05f);
+            Assert.That(enemy.position, Is.Not.EqualTo(initial));
+            Assert.That(Read<string>(enemy.GetComponent("EnemyBehaviour"), "AnimationState"), Is.EqualTo("Move"));
+            Assert.That(enemy.GetComponent<Animator>().GetCurrentAnimatorStateInfo(0).IsName("Move"), Is.True);
+            var delivery = Objective("DeliverMerchantParcel");
+            yield return MoveTo(delivery.transform.position);
+            yield return InspectAndAccept(delivery);
+            yield return PressE();
+            Assert.That(Read<object>(delivery, "DeliveryStage").ToString(), Is.EqualTo("CarryingParcel"));
+            var combat = _player.GetComponent("PlayerCombat");
+            int previous = Read<int>(combat, "AttackCount");
+            yield return Swing();
+            Assert.That(Read<int>(combat, "AttackCount"), Is.EqualTo(previous));
+            Assert.That(_player.transform.Find("Carried Parcel").GetComponent<SpriteRenderer>().enabled, Is.True);
+            Assert.That(_player.GetComponent<Animator>().runtimeAnimatorController, Is.TypeOf<AnimatorOverrideController>());
+            AssertRewards(0);
+        }
+
+        [UnityTest]
+        public IEnumerator RefinedEnemyChasesTelegraphsDodgesAndDealsOnlyOneHit()
+        {
+            var slime = Objective("ClearForestSlimes").transform.Find("Slime01");
+            var behaviour = slime.GetComponent("EnemyBehaviour");
+            var health = _player.GetComponent("PlayerHealth");
+            var hud = GameObject.Find("Gameplay HUD").transform;
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(5));
+            Assert.That(HudText(hud, "Balances/Health"), Is.EqualTo("HP: 5 / 5"));
+            // Isolate one attacker while exercising the real AI and damage timing.
+            foreach (var other in Objective("ClearForestSlimes").GetComponentsInChildren<Component>()
+                         .Where(value => value != null && value.GetType().Name == "EnemyBehaviour" && value != behaviour))
+                SetPrivate(other, "_detectionRadius", 0f);
+
+            yield return MoveTo((Vector2)slime.position + Vector2.left * 3f);
+            yield return new WaitForSeconds(0.15f);
+            Assert.That(Read<object>(behaviour, "State").ToString(), Is.EqualTo("Chasing"));
+            yield return WaitForEnemyState(behaviour, "TelegraphingAttack");
+            Assert.That(slime.Find("Attack Warning").GetComponent<SpriteRenderer>().enabled, Is.True);
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                CaptureCombatCamera("refinement-slime-telegraph");
+                ScreenCapture.CaptureScreenshot(System.IO.Path.GetFullPath("Logs/refinement-live-hud.png"));
+            }
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(5));
+            yield return MoveTo((Vector2)slime.position + Vector2.down * 2.5f);
+            yield return new WaitForSeconds(0.78f);
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(5));
+            Assert.That(Read<int>(behaviour, "HitCount"), Is.Zero);
+            Assert.That(slime.Find("Attack Warning").GetComponent<SpriteRenderer>().enabled, Is.False);
+
+            yield return MoveTo((Vector2)slime.position + Vector2.left * 0.8f);
+            yield return WaitForEnemyState(behaviour, "TelegraphingAttack");
+            yield return new WaitForSeconds(0.75f);
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(4));
+            Assert.That(Read<int>(behaviour, "HitCount"), Is.EqualTo(1));
+            Assert.That(Read<bool>(health, "IsInvulnerable"), Is.True);
+            Assert.That(HudText(hud, "Balances/Health"), Is.EqualTo("HP: 4 / 5"));
+            var damage = health.GetType().GetMethod("TryDamage");
+            Assert.That((bool)damage.Invoke(health, new object[] { 1, (Vector2)slime.position }), Is.False);
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(4));
+
+            yield return MoveTo(new Vector2(-25f, -4f));
+            yield return WaitForEnemyState(behaviour, "ReturningToSpawn");
+            Vector2 home = Read<Vector2>(behaviour, "SpawnPosition");
+            yield return new WaitForSeconds(2.6f);
+            Assert.That(Vector2.Distance(slime.position, home), Is.LessThan(1.1f));
+        }
+
+        [UnityTest]
+        public IEnumerator PlayerDefeatBlocksCombatAndRetryRestoresScene()
+        {
+            var health = _player.GetComponent("PlayerHealth");
+            var combat = _player.GetComponent("PlayerCombat");
+            var damage = health.GetType().GetMethod("TryDamage");
+            int defeats = 0;
+            health.GetType().GetEvent("Defeated").AddEventHandler(health, (Action)(() => defeats++));
+            Assert.That((bool)damage.Invoke(health, new object[] { 5, (Vector2)_player.transform.position + Vector2.right }), Is.True);
+            Assert.That(Read<bool>(health, "IsDefeated"), Is.True);
+            Assert.That(defeats, Is.EqualTo(1));
+            Assert.That((bool)damage.Invoke(health, new object[] { 1, Vector2.zero }), Is.False);
+            int before = Read<int>(combat, "AttackCount");
+            yield return Swing();
+            Assert.That(Read<int>(combat, "AttackCount"), Is.EqualTo(before));
+            yield return MoveTo(Objective("TrainingMarker").transform.position);
+            yield return PressE();
+            Assert.That(Inspected(), Is.Null);
+            Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Notification/Text"), Does.Contain("Press R"));
+            SetKeys(Key.R);
+            yield return null;
+            yield return null;
+            SetKeys();
+            float deadline = Time.realtimeSinceStartup + 5f;
+            while (_player != null && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            yield return WaitForPerception();
+            _player = GameObject.Find("Player");
+            Assert.That(Read<int>(_player.GetComponent("PlayerHealth"), "CurrentHealth"), Is.EqualTo(5));
+            Assert.That(Accepted(), Is.Empty);
+            AssertRewards(0);
+        }
+
+        [UnityTest]
+        public IEnumerator RefinedMeleeReachImpactAndKnockbackMatchConfirmedHits()
+        {
+            var objective = Objective("ClearForestSlimes");
+            var enemy = objective.transform.Find("Slime01").GetComponent("EnemyHealth");
+            var behaviour = enemy.GetComponent("EnemyBehaviour");
+            var feedback = enemy.GetComponent("EnemyHitFeedback");
+            var combat = _player.GetComponent("PlayerCombat");
+            foreach (var item in objective.GetComponentsInChildren<Component>()
+                         .Where(value => value != null && value.GetType().Name == "EnemyBehaviour"))
+            {
+                SetPrivate(item, "_detectionRadius", 0f);
+                SetPrivate(item, "_speed", 0f);
+            }
+            Assert.That(TryAccept(objective), Is.True);
+            yield return Face(Key.D);
+            yield return MoveTo((Vector2)enemy.transform.position + Vector2.left * 1.7f);
+            yield return Swing();
+            Assert.That(Read<int>(enemy, "CurrentHealth"), Is.EqualTo(3));
+            Assert.That(Read<int>(feedback, "FeedbackCount"), Is.Zero);
+            yield return MoveTo((Vector2)enemy.transform.position + new Vector2(-1.1f, 0.75f));
+            yield return Swing();
+            Assert.That(Read<int>(enemy, "CurrentHealth"), Is.EqualTo(3));
+            Assert.That(Read<int>(feedback, "FeedbackCount"), Is.Zero);
+
+            Vector3 oldPosition = enemy.transform.position;
+            yield return MoveTo((Vector2)oldPosition + Vector2.left * 1.3f);
+            SetKeys(Key.Space);
+            yield return null;
+            yield return null;
+            SetKeys();
+            yield return new WaitForSeconds(0.22f);
+            Assert.That(Read<int>(enemy, "CurrentHealth"), Is.EqualTo(2));
+            Assert.That(Read<int>(feedback, "FeedbackCount"), Is.EqualTo(1));
+            Assert.That(Read<int>(combat, "ConfirmedHitCount"), Is.EqualTo(1));
+            Assert.That(enemy.transform.Find("Damage Number").GetComponent<Behaviour>().enabled, Is.True);
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                CaptureCombatCamera("refinement-hit-feedback");
+            yield return new WaitForSeconds(0.45f);
+            Assert.That(enemy.transform.position.x, Is.GreaterThan(oldPosition.x));
+            Assert.That(enemy.transform.Find("Damage Number").GetComponent<Behaviour>().enabled, Is.False);
+            Assert.That(Time.timeScale, Is.EqualTo(1f));
+            Assert.That(_player.GetComponent<Animator>().speed, Is.EqualTo(1f));
+            Assert.That(Read<bool>(combat, "IsAttacking"), Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator RefinedWanderingIsSeededAndMovesWithinHomeArea()
+        {
+            var slime = Objective("ClearForestSlimes").transform.Find("Slime01");
+            var behaviour = slime.GetComponent("EnemyBehaviour");
+            Vector2 home = Read<Vector2>(behaviour, "SpawnPosition");
+            yield return WaitForEnemyState(behaviour, "Wandering");
+            Vector2 firstDestination = (Vector2)behaviour.GetType().GetField("_destination",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(behaviour);
+            Assert.That(Vector2.Distance(firstDestination, home), Is.InRange(0.2f, 0.66f));
+
+            var positions = new System.Collections.Generic.List<Vector2>();
+            for (int i = 0; i < 12; i++)
+            {
+                yield return new WaitForSeconds(0.25f);
+                positions.Add(slime.position);
+            }
+            Assert.That(positions.Max(value => value.x) - positions.Min(value => value.x), Is.GreaterThan(0.05f));
+            Assert.That(positions.Max(value => value.y) - positions.Min(value => value.y), Is.GreaterThan(0.05f));
+            Assert.That(positions.All(value => Vector2.Distance(value, home) <= 0.68f), Is.True);
+
+            yield return SceneManager.LoadSceneAsync("SampleScene");
+            _player = GameObject.Find("Player");
+            behaviour = Objective("ClearForestSlimes").transform.Find("Slime01").GetComponent("EnemyBehaviour");
+            yield return WaitForEnemyState(behaviour, "Wandering");
+            Vector2 repeated = (Vector2)behaviour.GetType().GetField("_destination",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(behaviour);
+            Assert.That(repeated, Is.EqualTo(firstDestination));
+        }
+
+        [UnityTest]
+        public IEnumerator RefinedKnockbackCannotCrossWallAndCooldownPreventsExtraSwing()
+        {
+            var objective = Objective("ClearForestSlimes");
+            var enemy = objective.transform.Find("Slime01").GetComponent("EnemyHealth");
+            var combat = _player.GetComponent("PlayerCombat");
+            foreach (var item in objective.GetComponentsInChildren<Component>()
+                         .Where(value => value != null && value.GetType().Name == "EnemyBehaviour"))
+            {
+                SetPrivate(item, "_detectionRadius", 0f);
+                SetPrivate(item, "_speed", 0f);
+            }
+            Assert.That(TryAccept(objective), Is.True);
+            var wall = new GameObject("Knockback test wall");
+            Vector2 initial = enemy.transform.position;
+            wall.transform.position = initial + Vector2.right * 0.46f;
+            wall.AddComponent<BoxCollider2D>().size = new Vector2(0.1f, 2f);
+            yield return Face(Key.D);
+            yield return MoveTo(initial + Vector2.left * 1.1f);
+            int attacks = Read<int>(combat, "AttackCount");
+            SetKeys(Key.Space);
+            yield return null;
+            yield return null;
+            SetKeys();
+            yield return new WaitUntil(() => !Read<bool>(combat, "IsAttacking"));
+            Assert.That(Read<int>(enemy, "CurrentHealth"), Is.EqualTo(2));
+            Assert.That(enemy.transform.position.x, Is.GreaterThanOrEqualTo(initial.x));
+            Assert.That(enemy.transform.position.x, Is.LessThan(initial.x + 0.15f));
+            SetKeys(Key.Space);
+            yield return null;
+            yield return null;
+            SetKeys();
+            Assert.That(Read<int>(combat, "AttackCount"), Is.EqualTo(attacks + 1));
+            yield return new WaitForSeconds(0.5f);
+            UnityEngine.Object.Destroy(wall);
+        }
+
+        [UnityTest]
+        public IEnumerator RefinedChaseDoesNotPassThroughBlockingWall()
+        {
+            var objective = Objective("ClearForestSlimes");
+            var slime = objective.transform.Find("Slime01");
+            var behaviour = slime.GetComponent("EnemyBehaviour");
+            foreach (var other in objective.GetComponentsInChildren<Component>()
+                         .Where(value => value != null && value.GetType().Name == "EnemyBehaviour" && value != behaviour))
+                SetPrivate(other, "_detectionRadius", 0f);
+            yield return MoveTo((Vector2)slime.position + Vector2.left * 3f);
+            yield return WaitForEnemyState(behaviour, "Chasing");
+            var barrier = new GameObject("Chase test wall");
+            barrier.transform.position = slime.position + Vector3.left * 0.85f;
+            barrier.AddComponent<BoxCollider2D>().size = new Vector2(0.1f, 2f);
+            float wallX = barrier.transform.position.x;
+            yield return new WaitForSeconds(0.8f);
+            Assert.That(slime.position.x, Is.GreaterThan(wallX + 0.3f));
+            Assert.That(Read<string>(behaviour, "AnimationState"), Is.EqualTo("Idle"));
+            UnityEngine.Object.Destroy(barrier);
+            yield return new WaitForSeconds(0.5f);
+            Assert.That(slime.position.x, Is.LessThan(wallX));
+        }
+
+        private static void CaptureCombatCamera(string name)
+        {
+            var camera = UnityEngine.Camera.main;
+            var previousTarget = camera.targetTexture;
+            var previousActive = RenderTexture.active;
+            float previousSize = camera.orthographicSize;
+            var output = new RenderTexture(1280, 720, 24, RenderTextureFormat.ARGB32);
+            var pixels = new Texture2D(1280, 720, TextureFormat.RGB24, false);
+            try
+            {
+                camera.orthographicSize = 3.5f;
+                camera.targetTexture = output;
+                camera.Render();
+                RenderTexture.active = output;
+                pixels.ReadPixels(new Rect(0, 0, 1280, 720), 0, 0);
+                pixels.Apply();
+                System.IO.File.WriteAllBytes($"Logs/{name}.png", pixels.EncodeToPNG());
+            }
+            finally
+            {
+                camera.targetTexture = previousTarget;
+                camera.orthographicSize = previousSize;
+                RenderTexture.active = previousActive;
+                output.Release();
+                UnityEngine.Object.Destroy(output);
+                UnityEngine.Object.Destroy(pixels);
+            }
+        }
+
+        private static void SetPrivate(Component component, string name, object value)
+        {
+            component.GetType().GetField(name, System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).SetValue(component, value);
+        }
+
+        private static IEnumerator WaitForEnemyState(Component behaviour, string expected)
+        {
+            float deadline = Time.realtimeSinceStartup + 5f;
+            while (Read<object>(behaviour, "State").ToString() != expected && Time.realtimeSinceStartup < deadline)
+                yield return null;
+            Assert.That(Read<object>(behaviour, "State").ToString(), Is.EqualTo(expected));
+        }
+
+        private IEnumerator Face(Key key)
+        {
+            SetKeys(key);
+            yield return null;
+            yield return null;
+            SetKeys();
+            yield return null;
+        }
+
+        private IEnumerator Swing()
+        {
+            SetKeys(Key.Space);
+            yield return null;
+            yield return null;
+            SetKeys();
+            yield return new WaitForSeconds(0.58f);
+        }
+
         private Component[] Accepted() =>
             Read<IEnumerable>(_player.GetComponent("PlayerActiveObjectives"), "Objectives").Cast<Component>().ToArray();
 

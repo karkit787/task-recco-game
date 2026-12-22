@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using TaskReccoGame.Player;
+using TaskReccoGame.Combat;
 using TaskReccoGame.Progression;
 using UnityEngine;
 
@@ -19,6 +20,7 @@ namespace TaskReccoGame.Objectives
         [SerializeField] private DeliveryEndpoint _dropOff;
 
         private ObjectiveInstance _instance;
+        private readonly HashSet<string> _defeatedEnemyIds = new(StringComparer.Ordinal);
 
         // Gameplay discovery only. Each player builds their own view of this active set.
         private static readonly List<WorldObjective> _activeObjectives = new();
@@ -34,7 +36,13 @@ namespace TaskReccoGame.Objectives
         private DeliveryEndpoint CurrentEndpoint => DeliveryStage == DeliveryStage.AwaitingPickup ? _pickup : _dropOff;
         public Vector2 TrackingDestination => CurrentEndpoint != null ? CurrentEndpoint.WorldPosition : WorldPosition;
         public string TrackingInstruction => CurrentEndpoint != null ? CurrentEndpoint.Instruction : _definition.CompletionInstruction;
-        public int TrackingProgress => _definition.Type == ObjectiveType.Delivery ? (int)DeliveryStage : CollectionProgress;
+        public int TrackingProgress => _definition.Type switch
+        {
+            ObjectiveType.Delivery => (int)DeliveryStage,
+            ObjectiveType.Combat => DefeatProgress,
+            _ => CollectionProgress
+        };
+        public int DefeatProgress => _instance?.DefeatProgress ?? 0;
         public string InspectionInstruction => _definition.Type == ObjectiveType.Delivery
             ? $"{_pickup.Instruction}\n{_dropOff.Instruction}" : _definition.CompletionInstruction;
         public ObjectiveState State => _instance?.State ?? ObjectiveState.Available;
@@ -53,8 +61,8 @@ namespace TaskReccoGame.Objectives
         {
             if (_definition == null || string.IsNullOrWhiteSpace(_definition.Id) ||
                 string.IsNullOrWhiteSpace(_instanceId) ||
-                (_definition.Type != ObjectiveType.Interaction && _definition.Type != ObjectiveType.Collection && _definition.Type != ObjectiveType.Delivery) ||
-                (_definition.Type == ObjectiveType.Collection && _definition.RequiredQuantity <= 0) ||
+                (_definition.Type != ObjectiveType.Interaction && _definition.Type != ObjectiveType.Collection && _definition.Type != ObjectiveType.Delivery && _definition.Type != ObjectiveType.Combat) ||
+                ((_definition.Type == ObjectiveType.Collection || _definition.Type == ObjectiveType.Combat) && _definition.RequiredQuantity <= 0) ||
                 _definition.CoinReward < 0 || _definition.ScoreReward < 0)
             {
                 Debug.LogError("WorldObjective requires a valid supported definition and instance ID.", this);
@@ -129,6 +137,19 @@ namespace TaskReccoGame.Objectives
             }
 
             return endpoint.IsPickup ? _instance.TryPickup() : TryComplete(player);
+        }
+
+        internal bool CanDamageEnemy(PlayerProgression player) =>
+            IsAvailable && _definition.Type == ObjectiveType.Combat && IsAcceptedBy(player);
+
+        internal bool TryRecordDefeat(PlayerProgression player, EnemyHealth enemy)
+        {
+            if (!CanDamageEnemy(player) || enemy.Objective != this || !enemy.IsDefeated ||
+                !_defeatedEnemyIds.Add(enemy.InstanceId) || !_instance.TryAddDefeat())
+                return false;
+
+            TryComplete(player);
+            return true;
         }
 
         private bool TryComplete(PlayerProgression player)

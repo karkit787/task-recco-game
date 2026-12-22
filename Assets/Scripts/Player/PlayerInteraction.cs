@@ -15,6 +15,7 @@ namespace TaskReccoGame.Player
         [SerializeField] private LayerMask _interactableLayers;
 
         private PlayerProgression _progression;
+        private TaskReccoGame.Combat.PlayerHealth _health;
         private PlayerPerception _perception;
         private PlayerActiveObjectives _activeObjectives;
         private InputAction _interactAction;
@@ -29,6 +30,7 @@ namespace TaskReccoGame.Player
         private void Awake()
         {
             _progression = GetComponent<PlayerProgression>();
+            _health = GetComponent<TaskReccoGame.Combat.PlayerHealth>();
             _perception = GetComponent<PlayerPerception>();
             _activeObjectives = GetComponent<PlayerActiveObjectives>();
             if (_inputActions != null)
@@ -61,6 +63,11 @@ namespace TaskReccoGame.Player
 
         private void Update()
         {
+            if (_health != null && _health.IsDefeated)
+            {
+                CloseInspection();
+                return;
+            }
             if (!ReferenceEquals(InspectedObjective, null))
             {
                 if (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
@@ -118,7 +125,7 @@ namespace TaskReccoGame.Player
 
         private IInteractionTarget FindTarget(WorldObjective onlyMarker = null)
         {
-            if (!isActiveAndEnabled || !_perception.isActiveAndEnabled)
+            if (!isActiveAndEnabled || !_perception.isActiveAndEnabled || (_health != null && _health.IsDefeated))
             {
                 return null;
             }

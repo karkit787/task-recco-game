@@ -19,9 +19,9 @@ namespace TaskReccoGame.Objectives
         public string DisplayName => _displayName;
         public string Instruction => _instruction;
         public string CompletionInstruction => !string.IsNullOrWhiteSpace(_instruction) ? _instruction :
-            _type == ObjectiveType.Collection ? "Collect resources" : "Approach the marker and press E";
+            _type == ObjectiveType.Collection ? "Collect resources" : _type == ObjectiveType.Combat ? "Defeat enemies" : "Approach the marker and press E";
         public ObjectiveType Type => _type;
-        public int RequiredQuantity => _type == ObjectiveType.Collection ? _requiredQuantity : 0;
+        public int RequiredQuantity => (_type == ObjectiveType.Collection || _type == ObjectiveType.Combat) ? _requiredQuantity : 0;
         public int CoinReward => _coinReward;
         public int ScoreReward => _scoreReward;
         public ObjectiveDifficulty Difficulty => _difficulty;

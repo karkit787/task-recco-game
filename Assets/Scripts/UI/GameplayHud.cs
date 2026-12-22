@@ -1,4 +1,5 @@
 using TaskReccoGame.Objectives;
+using TaskReccoGame.Combat;
 using TaskReccoGame.Player;
 using TMPro;
 using UnityEngine;
@@ -15,9 +16,23 @@ namespace TaskReccoGame.UI
         [SerializeField, Min(0.1f)] private float _notificationDuration = 3f;
 
         private float _notificationExpiresAt;
+        private PlayerCombat _combat;
+        private PlayerHealth _health;
+        [SerializeField] private TMP_Text _healthLabel;
 
         private void OnEnable()
         {
+            _combat = _interaction.GetComponent<PlayerCombat>();
+            _health = _interaction.GetComponent<PlayerHealth>();
+            if (_health != null)
+            {
+                _health.Changed += RefreshHealth;
+                _health.Damaged += ShowDamage;
+                _health.Defeated += ShowDefeat;
+                RefreshHealth();
+            }
+            if (_combat != null)
+                _combat.Feedback += Show;
             _interaction.InteractionSucceeded += ShowPickup;
             _activeObjectives.Accepted += ShowAcceptance;
             _activeObjectives.Completed += ShowCompletion;
@@ -26,6 +41,14 @@ namespace TaskReccoGame.UI
 
         private void OnDisable()
         {
+            if (_health != null)
+            {
+                _health.Changed -= RefreshHealth;
+                _health.Damaged -= ShowDamage;
+                _health.Defeated -= ShowDefeat;
+            }
+            if (_combat != null)
+                _combat.Feedback -= Show;
             _interaction.InteractionSucceeded -= ShowPickup;
             _activeObjectives.Accepted -= ShowAcceptance;
             _activeObjectives.Completed -= ShowCompletion;
@@ -45,11 +68,21 @@ namespace TaskReccoGame.UI
                 }
             }
 
-            if (Time.unscaledTime >= _notificationExpiresAt)
+            if ((_health == null || !_health.IsDefeated) && Time.unscaledTime >= _notificationExpiresAt)
             {
                 _notification.transform.parent.gameObject.SetActive(false);
             }
         }
+
+        private void RefreshHealth()
+        {
+            if (_healthLabel != null)
+                _healthLabel.text = $"HP: {_health.CurrentHealth} / {_health.MaxHealth}";
+        }
+
+        private void ShowDamage(int damage, Vector2 source) => Show($"-{damage} HP");
+
+        private void ShowDefeat() => Show("Defeated. Press R to retry.");
 
         private void ShowAcceptance(WorldObjective objective) => Show($"Objective accepted: {objective.DisplayName}");
 
@@ -66,6 +99,8 @@ namespace TaskReccoGame.UI
 
         private void Show(string message)
         {
+            if (_health != null && _health.IsDefeated)
+                message = "Defeated. Press R to retry.";
             _notification.text = message;
             _notificationExpiresAt = Time.unscaledTime + _notificationDuration;
             _notification.transform.parent.gameObject.SetActive(true);
