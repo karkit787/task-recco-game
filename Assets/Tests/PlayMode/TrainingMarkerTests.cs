@@ -49,6 +49,204 @@ namespace TaskReccoGame.Tests
         }
 
         [UnityTest]
+        public IEnumerator GuildConsentDismissalAndModalInput()
+        {
+            var guild = GameObject.Find("Guild Representative");
+            Assert.That(guild, Is.Not.Null);
+            Assert.That(guild.GetComponent<SpriteRenderer>().enabled, Is.True);
+            var interaction = _player.GetComponent("PlayerInteraction");
+            var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var panel = GameObject.Find("Gameplay HUD").transform.Find("Guild Sharing Modal");
+            var position = (Vector2)guild.transform.position + Vector2.up * 0.55f;
+            object[] History() => Read<IEnumerable>(service, "ContributionHistory").Cast<object>().ToArray();
+            Button Choice(string name) => panel.Find($"Panel/{name}").GetComponent<Button>();
+
+            yield return MoveTo(position + Vector2.left * 3f);
+            yield return PressE();
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            yield return MoveTo(position);
+            Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Interaction Prompt/Text"), Is.EqualTo("E — Talk to Guild"));
+            yield return PressE();
+            Assert.That(panel.gameObject.activeSelf, Is.True);
+            Assert.That(Read<bool>(interaction, "IsModalOpen"), Is.True);
+            Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
+            Assert.That(History(), Is.Empty);
+            var marker = Objective("TrainingMarker");
+            var merchant = GameObject.Find("Blacksmith").GetComponent("UpgradeMerchant");
+            Vector3 markerPosition = marker.transform.position;
+            Vector3 merchantPosition = merchant.transform.position;
+            // Put both interaction types within range while the Guild owns the modal.
+            try
+            {
+                marker.transform.position = position + Vector2.right * 0.45f;
+                merchant.transform.position = position + Vector2.left * 0.45f;
+                Physics2D.SyncTransforms();
+                yield return PressE();
+                Assert.That(Inspected(), Is.Null);
+                Assert.That(Read<bool>(interaction, "UpgradesOpen"), Is.False);
+                Assert.That(Read<bool>(interaction, "GuildOpen"), Is.True);
+            }
+            finally
+            {
+                marker.transform.position = markerPosition;
+                merchant.transform.position = merchantPosition;
+                Physics2D.SyncTransforms();
+            }
+            Assert.That(History(), Is.Empty);
+            Vector2 beforeMovement = _player.transform.position;
+            SetKeys(Key.W);
+            yield return new WaitForSeconds(0.15f);
+            SetKeys();
+            yield return null;
+            Assert.That(Vector2.Distance(_player.transform.position, beforeMovement), Is.LessThan(0.02f));
+            int attacks = Read<int>(_player.GetComponent("PlayerCombat"), "AttackCount");
+            yield return Swing();
+            Assert.That(Read<int>(_player.GetComponent("PlayerCombat"), "AttackCount"), Is.EqualTo(attacks));
+            Assert.That(Accepted(), Is.Empty);
+            Assert.That(Read<bool>(interaction, "UpgradesOpen"), Is.False);
+            Choice("Not Now").onClick.Invoke();
+            yield return WaitForPerception();
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            Assert.That(Read<bool>(interaction, "IsModalOpen"), Is.False);
+            Assert.That(History(), Is.Empty);
+            Choice("Share Information").onClick.Invoke();
+            Assert.That(History(), Is.Empty);
+            yield return PressE();
+            SetKeys(Key.Escape);
+            yield return null;
+            yield return null;
+            SetKeys();
+            yield return null;
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            Assert.That(History(), Is.Empty);
+            yield return PressE();
+            Choice("Close").onClick.Invoke();
+            yield return WaitForPerception();
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            Assert.That(History(), Is.Empty);
+            AssertRewards(0);
+        }
+
+        [UnityTest]
+        public IEnumerator GuildSharingCapturesOnlyCurrentPerceptionAndPreservesHistory()
+        {
+            var guild = GameObject.Find("Guild Representative");
+            var perception = _player.GetComponent("PlayerPerception");
+            var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var panel = GameObject.Find("Gameplay HUD").transform.Find("Guild Sharing Modal");
+            var position = (Vector2)guild.transform.position + Vector2.up * 0.55f;
+            var training = Objective("TrainingMarker");
+            var distant = Objective("ClearRedSlimes");
+            object[] History() => Read<IEnumerable>(service, "ContributionHistory").Cast<object>().ToArray();
+            object[] Records(object contribution) => ((IEnumerable)contribution.GetType().GetProperty("Records").GetValue(contribution)).Cast<object>().ToArray();
+            string[] Ids(string queue) => Read<IEnumerable>(service, queue).Cast<object>()
+                .Select(record => (string)record.GetType().GetProperty("InstanceId").GetValue(record)).ToArray();
+            Vector2 Location(object contribution) => (Vector2)contribution.GetType().GetProperty("PlayerLocation").GetValue(contribution);
+            Button Choice(string name) => panel.Find($"Panel/{name}").GetComponent<Button>();
+
+            yield return MoveTo(position);
+            yield return PressE();
+            Assert.That(History(), Is.Empty);
+            var expected = Perceived(perception, "PerceivedAvailableObjectives")
+                .Select(o => Read<string>(o, "InstanceId")).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            Assert.That(expected, Has.Member(Read<string>(training, "InstanceId")));
+            Assert.That(expected, Has.No.Member(Read<string>(distant, "InstanceId")));
+            Vector2 location = _player.transform.position;
+            Choice("Share Information").onClick.Invoke();
+            Choice("Share Information").onClick.Invoke();
+            Assert.That(History().Length, Is.EqualTo(1));
+            Assert.That(Location(History()[0]), Is.EqualTo(location));
+            Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Notification/Text"),
+                Does.Contain("Information shared with the Adventurer's Guild"));
+            Assert.That(Ids("SacrificedQueue"), Is.EqualTo(expected));
+            Assert.That(Ids("SystemQueue"), Is.EqualTo(expected));
+            Assert.That(Accepted(), Is.Empty);
+            AssertRewards(0);
+            yield return MoveTo(position + Vector2.right * 0.3f);
+            yield return PressE();
+            Assert.That(History().Length, Is.EqualTo(1));
+            Choice("Share Information").onClick.Invoke();
+            Assert.That(History().Length, Is.EqualTo(2));
+            Assert.That(Location(History()[0]), Is.EqualTo(location));
+            Assert.That(Location(History()[1]), Is.Not.EqualTo(location));
+            Assert.That(Ids("SystemQueue"), Is.EqualTo(Ids("SystemQueue").Distinct()));
+            service.GetType().GetMethod("RetainContributions").Invoke(service, null);
+            Assert.That(Ids("CurrentQueue"), Is.EqualTo(Ids("SystemQueue")));
+            Assert.That(Ids("SacrificedQueue"), Is.Empty);
+
+            yield return MoveTo(training.transform.position);
+            Assert.That(TryAccept(training), Is.True);
+            training.GetType().GetMethod("Interact").Invoke(training, new object[] { _player.GetComponent("PlayerProgression") });
+            string completedId = Read<string>(training, "InstanceId");
+            Assert.That(Read<IEnumerable>(service, "UtilisedQueue"), Has.Member(completedId));
+            Assert.That(Ids("SystemQueue"), Has.No.Member(completedId));
+            yield return MoveTo(position);
+            yield return PressE();
+            var beforeDecline = Ids("SystemQueue");
+            var utilisedBeforeDecline = Read<IEnumerable>(service, "UtilisedQueue").Cast<object>().ToArray();
+            Choice("Not Now").onClick.Invoke();
+            Assert.That(History().Length, Is.EqualTo(2));
+            Assert.That(Ids("SystemQueue"), Is.EqualTo(beforeDecline));
+            Assert.That(Read<IEnumerable>(service, "UtilisedQueue"), Is.EqualTo(utilisedBeforeDecline));
+            Assert.That(Ids("SystemQueue"), Has.No.Member(completedId));
+            yield return WaitForPerception();
+            yield return PressE();
+            Choice("Share Information").onClick.Invoke();
+            Assert.That(History().Length, Is.EqualTo(3));
+            Assert.That(Ids("SystemQueue"), Has.No.Member(completedId));
+            Assert.That(Records(History()[2]).Select(record => record.GetType().GetProperty("InstanceId").GetValue(record)),
+                Has.No.Member(completedId));
+            AssertRewards(1);
+        }
+
+        [UnityTest]
+        public IEnumerator GuildEmptySharingFailureAndDefeat()
+        {
+            var guild = GameObject.Find("Guild Representative");
+            var panel = GameObject.Find("Gameplay HUD").transform.Find("Guild Sharing Modal");
+            var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var position = (Vector2)guild.transform.position + Vector2.up * 0.55f;
+            var share = panel.Find("Panel/Share Information").GetComponent<Button>();
+            object[] History() => Read<IEnumerable>(service, "ContributionHistory").Cast<object>().ToArray();
+            SetRadius(perception, 0.7f);
+            yield return MoveTo(position);
+            Assert.That(Perceived(perception, "PerceivedAvailableObjectives"), Is.Empty);
+            yield return PressE();
+            share.onClick.Invoke();
+            Assert.That(History().Length, Is.EqualTo(1));
+            Assert.That((IEnumerable)History()[0].GetType().GetProperty("Records").GetValue(History()[0]), Is.Empty);
+            Assert.That(Read<IEnumerable>(service, "SystemQueue"), Is.Empty);
+            Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Notification/Text"),
+                Does.Contain("Location shared"));
+            yield return WaitForPerception();
+            yield return PressE();
+            var sourceField = perception.GetType().GetField("_knowledgeSourceId",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var sourceId = sourceField.GetValue(perception);
+            sourceField.SetValue(perception, "");
+            try
+            {
+                share.onClick.Invoke();
+                Assert.That(History().Length, Is.EqualTo(1));
+                Assert.That(panel.gameObject.activeSelf, Is.False);
+                Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Notification/Text"),
+                    Does.Contain("could not be shared"));
+            }
+            finally { sourceField.SetValue(perception, sourceId); }
+
+            yield return WaitForPerception();
+            yield return PressE();
+            Assert.That(panel.gameObject.activeSelf, Is.True);
+            var health = _player.GetComponent("PlayerHealth");
+            Assert.That(health.GetType().GetMethod("TryDamage").Invoke(health, new object[] { 100, position + Vector2.left }), Is.True);
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            share.onClick.Invoke();
+            Assert.That(History().Length, Is.EqualTo(1));
+            Assert.That(Read<bool>(health, "IsDefeated"), Is.True);
+        }
+
+        [UnityTest]
         public IEnumerator KnowledgeUnionsDistinctObservationsAndRejectsInvalidObjectiveIds()
         {
             var service = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");

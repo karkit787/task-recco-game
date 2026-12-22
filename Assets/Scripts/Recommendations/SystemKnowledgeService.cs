@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using TaskReccoGame.Objectives;
@@ -38,16 +38,18 @@ namespace TaskReccoGame.Recommendations
                 _utilised.Add(instanceId);
         }
 
+        internal bool IsAuthorizedSource(PlayerPerception source) =>
+            isActiveAndEnabled && source != null && source.isActiveAndEnabled &&
+            source.gameObject.scene == gameObject.scene && ValidId(source.KnowledgeSourceId) &&
+            _authorizedSources.Contains(source) &&
+            _authorizedSources.Count(other => other != null && other.KnowledgeSourceId == source.KnowledgeSourceId) == 1;
+
         // Trusted gameplay entry point, invoked only after an explicit sharing decision.
         // The caller cannot supply observation data or a claimed source identifier.
         public bool TryContribute(PlayerPerception source)
         {
-            if (!isActiveAndEnabled || source == null || !source.isActiveAndEnabled ||
-                source.gameObject.scene != gameObject.scene || !ValidId(source.KnowledgeSourceId) ||
-                !_authorizedSources.Contains(source) ||
-                _authorizedSources.Count(other => other != null && other.KnowledgeSourceId == source.KnowledgeSourceId) != 1)
-                return false;
-
+            if (!IsAuthorizedSource(source)) return false;
+            source.RefreshForSharing();
             var records = new List<ObjectiveKnowledgeRecord>();
             var ids = new HashSet<string>(StringComparer.Ordinal);
             long sequence = _sequence + 1;

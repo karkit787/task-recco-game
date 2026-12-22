@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using TaskReccoGame.Objectives;
 using TaskReccoGame.Progression;
+using TaskReccoGame.Recommendations;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -29,8 +30,60 @@ namespace TaskReccoGame.Player
 
         public UpgradeMerchant ActiveMerchant { get; private set; }
         public bool UpgradesOpen => ActiveMerchant != null;
-        public bool IsModalOpen => UpgradesOpen || InspectedObjective != null || _inspectionClosedFrame == Time.frameCount;
+        public bool IsModalOpen => GuildOpen || UpgradesOpen || InspectedObjective != null || _inspectionClosedFrame == Time.frameCount;
         public event Action UpgradesChanged;
+
+        public GuildRepresentative ActiveGuild { get; private set; }
+        public bool GuildOpen => ActiveGuild != null;
+        public event Action GuildChanged;
+        internal event Action<string> GuildFeedback;
+
+        internal bool OpenGuild(GuildRepresentative guild)
+        {
+            if (guild == null || IsModalOpen || !guild.CanShare(_perception) ||
+                !ReferenceEquals(FindEligibleTarget(), guild)) return false;
+            ActiveGuild = guild;
+            GuildChanged?.Invoke();
+            return true;
+        }
+
+        private bool GuildInteractionValid() =>
+            GuildOpen && isActiveAndEnabled && (_health == null || !_health.IsDefeated) &&
+            ActiveGuild.CanShare(_perception) &&
+            _perception.CanPerceivePosition(ActiveGuild.WorldPosition) &&
+            (ActiveGuild.WorldPosition - (Vector2)transform.position).sqrMagnitude <= _interactionRadius * _interactionRadius;
+
+        internal void ShareWithGuild()
+        {
+            if (!GuildOpen) return;
+            if (!GuildInteractionValid())
+            {
+                CloseGuild();
+                GuildFeedback?.Invoke("Information could not be shared. Please try again.");
+                return;
+            }
+
+            var guild = ActiveGuild;
+            // Consume the interaction before invoking the trusted contribution API.
+            CloseGuild();
+            guild.TryShare(_perception, out string message);
+            GuildFeedback?.Invoke(message);
+        }
+
+        internal void DeclineGuild()
+        {
+            if (!GuildOpen) return;
+            CloseGuild();
+            GuildFeedback?.Invoke("No information shared. You can continue exploring normally.");
+        }
+
+        public void CloseGuild()
+        {
+            if (ReferenceEquals(ActiveGuild, null)) return;
+            ActiveGuild = null;
+            _inspectionClosedFrame = Time.frameCount;
+            GuildChanged?.Invoke();
+        }
 
         internal bool OpenUpgrades(UpgradeMerchant merchant)
         {
@@ -72,10 +125,13 @@ namespace TaskReccoGame.Player
             }
 
             _interactAction.Enable();
+            if (_health != null) _health.Defeated += CloseGuild;
         }
 
         private void OnDisable()
         {
+            if (_health != null) _health.Defeated -= CloseGuild;
+            CloseGuild();
             CloseUpgrades();
             CloseInspection();
             if (_interactAction != null)
@@ -88,8 +144,15 @@ namespace TaskReccoGame.Player
         {
             if (_health != null && _health.IsDefeated)
             {
+                CloseGuild();
                 CloseUpgrades();
                 CloseInspection();
+                return;
+            }
+            if (!ReferenceEquals(ActiveGuild, null))
+            {
+                if (Keyboard.current?.escapeKey.wasPressedThisFrame == true || !GuildInteractionValid())
+                    CloseGuild();
                 return;
             }
             if (UpgradesOpen)

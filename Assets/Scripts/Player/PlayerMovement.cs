@@ -54,7 +54,7 @@ namespace TaskReccoGame.Player
 
         private void Update()
         {
-            if ((_interaction != null && _interaction.UpgradesOpen) || (_health != null && _health.IsDefeated))
+            if ((_interaction != null && (_interaction.UpgradesOpen || _interaction.GuildOpen)) || (_health != null && _health.IsDefeated))
             {
                 _movementInput = Vector2.zero;
                 return;

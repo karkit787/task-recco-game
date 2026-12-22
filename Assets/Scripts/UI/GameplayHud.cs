@@ -34,6 +34,7 @@ namespace TaskReccoGame.UI
             if (_combat != null)
                 _combat.Feedback += Show;
             _interaction.InteractionSucceeded += ShowPickup;
+            _interaction.GuildFeedback += Show;
             _activeObjectives.Accepted += ShowAcceptance;
             _activeObjectives.Completed += ShowCompletion;
             _notification.transform.parent.gameObject.SetActive(false);
@@ -50,6 +51,7 @@ namespace TaskReccoGame.UI
             if (_combat != null)
                 _combat.Feedback -= Show;
             _interaction.InteractionSucceeded -= ShowPickup;
+            _interaction.GuildFeedback -= Show;
             _activeObjectives.Accepted -= ShowAcceptance;
             _activeObjectives.Completed -= ShowCompletion;
         }
@@ -60,7 +62,7 @@ namespace TaskReccoGame.UI
             _prompt.transform.parent.gameObject.SetActive(target != null);
             if (target != null)
             {
-                string text = target is TaskReccoGame.Progression.UpgradeMerchant merchant ? merchant.Prompt : target is DeliveryEndpoint endpoint ? (endpoint.IsPickup ? "E - Collect parcel" : "E - Deliver parcel") : target is CollectibleResource resource ? $"E — Collect {resource.ResourceName}" :
+                string text = target is TaskReccoGame.Recommendations.GuildRepresentative ? "E — Talk to Guild" : target is TaskReccoGame.Progression.UpgradeMerchant merchant ? merchant.Prompt : target is DeliveryEndpoint endpoint ? (endpoint.IsPickup ? "E - Collect parcel" : "E - Deliver parcel") : target is CollectibleResource resource ? $"E — Collect {resource.ResourceName}" :
                     _interaction.IsAccepted(target.Objective) ? "E — Complete objective" : "E — Inspect objective";
                 if (_prompt.text != text)
                 {

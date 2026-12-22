@@ -53,6 +53,8 @@ namespace TaskReccoGame.Player
         // Sample positions after gameplay updates and before rendering.
         private void LateUpdate() => Refresh();
 
+        internal void RefreshForSharing() => Refresh();
+
         private void Refresh()
         {
             if (_driveMarkerVisibility)
