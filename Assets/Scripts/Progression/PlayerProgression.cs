@@ -10,6 +10,18 @@ namespace TaskReccoGame.Progression
 
         public event Action Changed;
 
+        public bool TrySpendCoins(int amount) => TrySpendCoins(amount, true);
+
+        internal bool TrySpendCoins(int amount, bool notify)
+        {
+            if (amount < 0 || amount > Coins) return false;
+            Coins -= amount;
+            if (notify) NotifyChanged();
+            return true;
+        }
+
+        internal void NotifyChanged() => Changed?.Invoke();
+
         public void AddCoins(int amount)
         {
             if (amount < 0)

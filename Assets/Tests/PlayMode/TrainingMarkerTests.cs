@@ -49,6 +49,213 @@ namespace TaskReccoGame.Tests
         }
 
         [UnityTest]
+        public IEnumerator UpgradePurchasesAreValidatedAndApplyStats()
+        {
+            var capabilities = _player.GetComponent("PlayerCapabilities");
+            var service = _player.GetComponent("PlayerUpgradeService");
+            var progression = _player.GetComponent("PlayerProgression");
+            Assert.That(capabilities, Is.Not.Null);
+            Assert.That(service, Is.Not.Null);
+            var getLevel = capabilities.GetType().GetMethod("GetLevel");
+            var purchase = service.GetType().GetMethod("TryPurchase");
+            var type = getLevel.GetParameters()[0].ParameterType;
+            object movement = System.Enum.Parse(type, "Movement");
+            object combat = System.Enum.Parse(type, "Combat");
+            object gathering = System.Enum.Parse(type, "Gathering");
+            foreach (var category in new[] { movement, combat, gathering })
+                Assert.That(getLevel.Invoke(capabilities, new[] { category }), Is.EqualTo(1));
+            var meets = capabilities.GetType().GetMethod("MeetsRequirement");
+            Assert.That(meets.Invoke(capabilities, new object[] { movement, 1 }), Is.True);
+            Assert.That(meets.Invoke(capabilities, new object[] { gathering, 2 }), Is.False);
+            int changes = 0;
+            capabilities.GetType().GetEvent("Changed").AddEventHandler(capabilities, (Action)(() => changes++));
+            Assert.That(Buy(System.Enum.ToObject(type, 99), 1), Is.False);
+            Assert.That(Buy(movement, 1), Is.False);
+            Assert.That(changes, Is.Zero);
+            progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 210 });
+            progression.GetType().GetMethod("AddScore").Invoke(progression, new object[] { 40 });
+            var mover = _player.GetComponent("PlayerMovement");
+            var fighter = _player.GetComponent("PlayerCombat");
+            var speed = mover.GetType().GetProperty("EffectiveSpeed");
+            var damage = fighter.GetType().GetProperty("EffectiveDamage");
+            float baseline = (float)speed.GetValue(mover);
+            Assert.That(Buy(movement, 1), Is.True);
+            Assert.That(Coins(), Is.EqualTo(190));
+            Assert.That((float)speed.GetValue(mover), Is.EqualTo(baseline * 1.15f).Within(0.001f));
+            Assert.That(Buy(movement, 1), Is.False);
+            Assert.That(Buy(movement, 2), Is.True);
+            Assert.That((float)speed.GetValue(mover), Is.EqualTo(baseline * 1.30f).Within(0.001f));
+            Assert.That(Buy(movement, 3), Is.False);
+            Assert.That(damage.GetValue(fighter), Is.EqualTo(1));
+            Assert.That(Buy(combat, 1), Is.True);
+            Assert.That(damage.GetValue(fighter), Is.EqualTo(2));
+            var objective = Objective("ClearForestSlimes");
+            var enemies = objective.GetComponentsInChildren<Component>()
+                .Where(component => component != null && component.GetType().Name == "EnemyHealth").ToArray();
+            foreach (var enemy in enemies)
+                SetPrivate(enemy.GetComponent("EnemyBehaviour"), "_detectionRadius", 0f);
+            yield return MoveTo(objective.transform.position);
+            yield return InspectAndAccept(objective);
+            yield return Face(Key.D);
+            yield return MoveTo((Vector2)enemies[0].transform.position + Vector2.left * 0.6f);
+            yield return Swing();
+            Assert.That(Read<int>(enemies[0], "CurrentHealth"), Is.EqualTo(1));
+            Assert.That(Read<int>(objective, "DefeatProgress"), Is.Zero);
+            Assert.That(Buy(combat, 2), Is.True);
+            Assert.That(damage.GetValue(fighter), Is.EqualTo(3));
+            yield return MoveTo((Vector2)enemies[1].transform.position + Vector2.left * 0.6f);
+            yield return Swing();
+            Assert.That(Read<int>(enemies[1], "CurrentHealth"), Is.Zero);
+            Assert.That(Read<int>(objective, "DefeatProgress"), Is.EqualTo(1));
+            yield return Swing();
+            Assert.That(Read<int>(objective, "DefeatProgress"), Is.EqualTo(1));
+            Assert.That(Buy(gathering, 1), Is.True);
+            Assert.That(Buy(gathering, 2), Is.True);
+            Assert.That(changes, Is.EqualTo(6));
+            Assert.That(meets.Invoke(capabilities, new object[] { gathering, 3 }), Is.True);
+            Assert.That(Coins(), Is.Zero);
+            Assert.That(progression.GetType().GetProperty("Score").GetValue(progression), Is.EqualTo(40));
+            yield return null;
+
+            int Coins() => (int)progression.GetType().GetProperty("Coins").GetValue(progression);
+            bool Buy(object category, int level) => (bool)purchase.Invoke(service, new object[] { category, level, null });
+        }
+
+        [UnityTest]
+        public IEnumerator BlacksmithBootsUpgradeAndEscapeCloses()
+        {
+            var station = GameObject.Find("Blacksmith");
+            Assert.That(station, Is.Not.Null);
+            var interaction = _player.GetComponent("PlayerInteraction");
+            var open = interaction.GetType().GetProperty("UpgradesOpen");
+            yield return PressE();
+            Assert.That(open.GetValue(interaction), Is.False);
+            Assert.That(GameObject.Find("Travelling Merchant"), Is.Null);
+            yield return MoveTo(new Vector2(-1.5f, 9.5f) + Vector2.right * 0.5f);
+            yield return PressE();
+            Assert.That(open.GetValue(interaction), Is.False, "The gate knight must not open a merchant interface.");
+            yield return MoveTo((Vector2)station.transform.position + Vector2.right * 0.65f);
+            Assert.That(Vector2.Distance(_player.transform.position, station.transform.position), Is.LessThan(0.8f));
+            Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Interaction Prompt/Text"), Is.EqualTo("E - Talk to Blacksmith"));
+            yield return PressE();
+            Assert.That(open.GetValue(interaction), Is.True);
+            var progression = _player.GetComponent("PlayerProgression");
+            Assert.That(progression.GetType().GetProperty("Coins").GetValue(progression), Is.Zero);
+            var panel = GameObject.Find("Gameplay HUD").transform.Find("Upgrade Modal/Panel");
+            var buttons = panel.GetComponentsInChildren<Button>();
+            Assert.That(buttons.Length, Is.EqualTo(4));
+            Assert.That(HudText(panel, "Title"), Is.EqualTo("Blacksmith"));
+            Assert.That(HudText(panel, "Gathering"), Does.Contain("Boots"));
+            buttons[2].onClick.Invoke();
+            Assert.That(HudText(panel, "Feedback"), Does.Contain("Insufficient Coins"));
+            var combat = _player.GetComponent("PlayerCombat");
+            int attacks = Read<int>(combat, "AttackCount");
+            yield return Swing();
+            Assert.That(Read<int>(combat, "AttackCount"), Is.EqualTo(attacks));
+            yield return PressE();
+            Assert.That(open.GetValue(interaction), Is.True);
+            var mover = _player.GetComponent("PlayerMovement");
+            float baseSpeed = Read<float>(mover, "EffectiveSpeed");
+            progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 60 });
+            buttons[2].onClick.Invoke();
+            Assert.That(HudText(panel, "Coins"), Is.EqualTo("Coins: 40"));
+            Assert.That(Read<float>(mover, "EffectiveSpeed"), Is.EqualTo(baseSpeed * 1.15f).Within(0.001f));
+            Assert.That(HudText(panel, "Gathering"), Does.Contain("Level 2 / 3"));
+            buttons[2].onClick.Invoke();
+            Assert.That(HudText(panel, "Coins"), Is.EqualTo("Coins: 0"));
+            Assert.That(Read<float>(mover, "EffectiveSpeed"), Is.EqualTo(baseSpeed * 1.30f).Within(0.001f));
+            Assert.That(HudText(panel, "Gathering"), Does.Contain("MAX LEVEL"));
+            Assert.That(buttons[2].interactable, Is.False);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.Escape));
+            yield return null;
+            Assert.That(open.GetValue(interaction), Is.False);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            yield return null;
+        }
+        [UnityTest]
+        public IEnumerator MerchantsOfferOnlyTheirOwnUpgradesAndArmourPreservesMissingHealth()
+        {
+            Assert.That(GameObject.Find("Adventurer Upgrade Station"), Is.Null);
+            foreach (string name in new[] { "Blacksmith", "Herbalist" })
+            {
+                var npc = GameObject.Find(name);
+                Assert.That(npc, Is.Not.Null);
+                Assert.That(npc.transform.parent.name, Is.EqualTo("npcs"));
+                Assert.That(npc.GetComponent<SpriteRenderer>(), Is.Null);
+                var hits = Physics2D.OverlapCircleAll(npc.transform.position, 0.2f);
+                Assert.That(hits.Any(hit => !hit.isTrigger && !hit.transform.IsChildOf(npc.transform)), Is.False,
+                    $"{name} overlaps a blocking collider.");
+            }
+            var interaction = _player.GetComponent("PlayerInteraction");
+            var service = _player.GetComponent("PlayerUpgradeService");
+            var capabilities = _player.GetComponent("PlayerCapabilities");
+            var progression = _player.GetComponent("PlayerProgression");
+            var health = _player.GetComponent("PlayerHealth");
+            var combat = _player.GetComponent("PlayerCombat");
+            var getLevel = capabilities.GetType().GetMethod("GetLevel");
+            var category = getLevel.GetParameters()[0].ParameterType;
+            object armour = Enum.Parse(category, "Armour");
+            object movement = Enum.Parse(category, "Movement");
+            object sword = Enum.Parse(category, "Combat");
+            object gathering = Enum.Parse(category, "Gathering");
+            var purchase = service.GetType().GetMethod("TryPurchaseFromMerchant");
+            Assert.That(getLevel.Invoke(capabilities, new[] { armour }), Is.EqualTo(1));
+            Assert.That(Read<int>(health, "MaxHealth"), Is.EqualTo(5));
+            Assert.That(health.GetType().GetMethod("TryDamage").Invoke(health, new object[] { 2, (Vector2)_player.transform.position + Vector2.right }), Is.True);
+            yield return new WaitForSeconds(0.8f);
+            progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 210 });
+            progression.GetType().GetMethod("AddScore").Invoke(progression, new object[] { 40 });
+            var panel = GameObject.Find("Gameplay HUD").transform.Find("Upgrade Modal/Panel");
+
+            var blacksmith = GameObject.Find("Blacksmith");
+            Assert.That(blacksmith, Is.Not.Null);
+            yield return MoveTo((Vector2)blacksmith.transform.position + Vector2.right * 0.65f);
+            yield return PressE();
+            Assert.That(Read<bool>(interaction, "UpgradesOpen"), Is.True);
+            Assert.That(HudText(panel, "Title"), Is.EqualTo("Blacksmith"));
+            Assert.That(HudText(panel, "Movement"), Does.Contain("Sword"));
+            Assert.That(HudText(panel, "Combat"), Does.Contain("Armour"));
+            var buttons = panel.GetComponentsInChildren<Button>();
+            Assert.That(buttons.Length, Is.EqualTo(4));
+            Assert.That(HudText(panel, "Gathering"), Does.Contain("Boots"));
+            var merchant = blacksmith.GetComponent("UpgradeMerchant");
+            Assert.That(purchase.Invoke(service, new[] { (object)merchant, gathering, 1, null }), Is.False);
+            buttons[1].onClick.Invoke();
+            Assert.That(Read<int>(health, "MaxHealth"), Is.EqualTo(6));
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(4));
+            Assert.That(Read<int>(combat, "EffectiveDamage"), Is.EqualTo(1));
+            Assert.That(getLevel.Invoke(capabilities, new[] { sword }), Is.EqualTo(1));
+            Assert.That(purchase.Invoke(service, new[] { (object)merchant, armour, 1, null }), Is.False);
+            buttons[1].onClick.Invoke();
+            Assert.That(Read<int>(health, "MaxHealth"), Is.EqualTo(7));
+            Assert.That(Read<int>(health, "CurrentHealth"), Is.EqualTo(5));
+            Assert.That(buttons[1].interactable, Is.False);
+            buttons[0].onClick.Invoke();
+            Assert.That(Read<int>(combat, "EffectiveDamage"), Is.EqualTo(2));
+            Assert.That(Read<int>(health, "MaxHealth"), Is.EqualTo(7));
+            buttons[3].onClick.Invoke();
+            Assert.That(Read<bool>(interaction, "UpgradesOpen"), Is.False);
+            yield return null;
+
+            var herbalist = GameObject.Find("Herbalist");
+            Assert.That(herbalist, Is.Not.Null);
+            yield return MoveTo((Vector2)herbalist.transform.position + Vector2.right * 0.65f);
+            yield return PressE();
+            Assert.That(Read<bool>(interaction, "UpgradesOpen"), Is.True);
+            Assert.That(HudText(panel, "Title"), Is.EqualTo("Herbalist"));
+            Assert.That(HudText(panel, "Movement"), Does.Contain("Gathering Tools"));
+            Assert.That(panel.GetComponentsInChildren<Button>().Length, Is.EqualTo(2));
+            int coins = Read<int>(progression, "Coins");
+            buttons[1].onClick.Invoke();
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(coins));
+            Assert.That(purchase.Invoke(service, new[] { (object)merchant, armour, 3, null }), Is.False);
+            Assert.That(purchase.Invoke(service, new[] { (object)herbalist.GetComponent("UpgradeMerchant"), movement, 1, null }), Is.False);
+            panel.GetComponentsInChildren<Button>()[0].onClick.Invoke();
+            Assert.That(getLevel.Invoke(capabilities, new[] { gathering }), Is.EqualTo(2));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(70));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(40));
+        }
+        [UnityTest]
         public IEnumerator ECompletesTheMarkerOnceAndLeavingRangePreservesCompletion()
         {
             var marker = GameObject.Find("Objectives/TrainingMarker");
@@ -1437,3 +1644,9 @@ namespace TaskReccoGame.Tests
         }
     }
 }
+
+
+
+
+
+

@@ -271,7 +271,7 @@ namespace TaskReccoGame.Editor
             Undo.RegisterCreatedObjectUndo(overlay.gameObject, "Create Objective Inspection");
         }
 
-        private static Button ActionButton(RectTransform parent, TMP_FontAsset font, string name, Color color)
+        internal static Button ActionButton(RectTransform parent, TMP_FontAsset font, string name, Color color)
         {
             var rect = CreateRect(parent, name);
             rect.gameObject.AddComponent<LayoutElement>().preferredHeight = 48f;
@@ -336,7 +336,7 @@ namespace TaskReccoGame.Editor
             }
         }
 
-        private static void Bind(Component component, params (string Name, UnityEngine.Object Value)[] fields)
+        internal static void Bind(Component component, params (string Name, UnityEngine.Object Value)[] fields)
         {
             var config = new SerializedObject(component);
             foreach (var field in fields)
@@ -346,7 +346,7 @@ namespace TaskReccoGame.Editor
             config.ApplyModifiedProperties();
         }
 
-        private static RectTransform Panel(RectTransform parent, string name, Vector2 anchor, Vector2 offset, float width)
+        internal static RectTransform Panel(RectTransform parent, string name, Vector2 anchor, Vector2 offset, float width)
         {
             var rect = CreateRect(parent, name);
             rect.anchorMin = anchor;
@@ -371,7 +371,7 @@ namespace TaskReccoGame.Editor
             layout.childForceExpandHeight = false;
         }
 
-        private static TMP_Text Label(RectTransform parent, TMP_FontAsset font, string name, float size,
+        internal static TMP_Text Label(RectTransform parent, TMP_FontAsset font, string name, float size,
             Color color, string text = "", TextAlignmentOptions alignment = TextAlignmentOptions.Left)
         {
             var label = CreateRect(parent, name).gameObject.AddComponent<TextMeshProUGUI>();
@@ -384,14 +384,14 @@ namespace TaskReccoGame.Editor
             return label;
         }
 
-        private static RectTransform CreateRect(RectTransform parent, string name)
+        internal static RectTransform CreateRect(RectTransform parent, string name)
         {
             var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
             rect.SetParent(parent, false);
             return rect;
         }
 
-        private static Image AddBackground(RectTransform rect, Color color)
+        internal static Image AddBackground(RectTransform rect, Color color)
         {
             var image = rect.gameObject.AddComponent<Image>();
             image.color = color;

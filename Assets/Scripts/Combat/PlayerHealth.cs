@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using TaskReccoGame.Player;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -25,7 +25,9 @@ namespace TaskReccoGame.Combat
         private float _knockbackRemaining;
         private bool _restarting;
 
-        public int MaxHealth => _maxHealth;
+        private TaskReccoGame.Progression.PlayerCapabilities _capabilities;
+        private int _effectiveMaxHealth;
+        public int MaxHealth => _effectiveMaxHealth > 0 ? _effectiveMaxHealth : _maxHealth;
         public int CurrentHealth { get; private set; }
         public bool IsDefeated => CurrentHealth <= 0;
         public bool IsInvulnerable => Time.time < _immuneUntil;
@@ -39,7 +41,9 @@ namespace TaskReccoGame.Combat
 
         private void Awake()
         {
-            CurrentHealth = _maxHealth;
+            _capabilities = GetComponent<TaskReccoGame.Progression.PlayerCapabilities>();
+            _effectiveMaxHealth = ConfiguredMaxHealth();
+            CurrentHealth = MaxHealth;
             _renderer = GetComponent<SpriteRenderer>();
             _interaction = GetComponent<PlayerInteraction>();
             _normalColor = _renderer.color;
@@ -48,6 +52,25 @@ namespace TaskReccoGame.Combat
                 Debug.LogError("PlayerHealth requires a body hurtbox trigger.", this);
                 enabled = false;
             }
+        }
+
+        private int ConfiguredMaxHealth() => _capabilities == null ? _maxHealth :
+            (int)_capabilities.GetEffectiveValue(TaskReccoGame.Progression.CapabilityType.Armour, _maxHealth);
+
+        private void OnEnable()
+        {
+            if (_capabilities != null) _capabilities.Changed += RefreshMaxHealth;
+            RefreshMaxHealth();
+        }
+
+        private void RefreshMaxHealth()
+        {
+            int maximum = ConfiguredMaxHealth();
+            if (maximum == _effectiveMaxHealth) return;
+            if (!IsDefeated)
+                CurrentHealth = Mathf.Clamp(CurrentHealth + maximum - _effectiveMaxHealth, 1, maximum);
+            _effectiveMaxHealth = maximum;
+            Changed?.Invoke();
         }
 
         public bool TryDamage(int damage, Vector2 source)
@@ -99,8 +122,11 @@ namespace TaskReccoGame.Combat
 
         private void OnDisable()
         {
+            if (_capabilities != null) _capabilities.Changed -= RefreshMaxHealth;
             if (_renderer != null)
                 _renderer.color = _normalColor;
         }
     }
 }
+
+

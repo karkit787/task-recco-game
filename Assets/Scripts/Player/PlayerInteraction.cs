@@ -27,6 +27,28 @@ namespace TaskReccoGame.Player
         internal event Action InspectionChanged;
         public WorldObjective InspectedObjective { get; private set; }
 
+        public UpgradeMerchant ActiveMerchant { get; private set; }
+        public bool UpgradesOpen => ActiveMerchant != null;
+        public bool IsModalOpen => UpgradesOpen || InspectedObjective != null || _inspectionClosedFrame == Time.frameCount;
+        public event Action UpgradesChanged;
+
+        internal bool OpenUpgrades(UpgradeMerchant merchant)
+        {
+            if (IsModalOpen || !TryGetComponent<PlayerUpgradeService>(out _) ||
+                !ReferenceEquals(FindEligibleTarget(), merchant)) return false;
+            ActiveMerchant = merchant;
+            UpgradesChanged?.Invoke();
+            return true;
+        }
+
+        public void CloseUpgrades()
+        {
+            if (!UpgradesOpen) return;
+            ActiveMerchant = null;
+            _inspectionClosedFrame = Time.frameCount;
+            UpgradesChanged?.Invoke();
+        }
+
         private void Awake()
         {
             _progression = GetComponent<PlayerProgression>();
@@ -54,6 +76,7 @@ namespace TaskReccoGame.Player
 
         private void OnDisable()
         {
+            CloseUpgrades();
             CloseInspection();
             if (_interactAction != null)
             {
@@ -65,7 +88,14 @@ namespace TaskReccoGame.Player
         {
             if (_health != null && _health.IsDefeated)
             {
+                CloseUpgrades();
                 CloseInspection();
+                return;
+            }
+            if (UpgradesOpen)
+            {
+                if (Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+                    CloseUpgrades();
                 return;
             }
             if (!ReferenceEquals(InspectedObjective, null))
@@ -92,7 +122,7 @@ namespace TaskReccoGame.Player
             }
             else if (target != null && target.TryInteract(_progression))
             {
-                InteractionSucceeded?.Invoke(target.Objective);
+                if (target.Objective != null) InteractionSucceeded?.Invoke(target.Objective);
             }
         }
 
@@ -121,7 +151,7 @@ namespace TaskReccoGame.Player
         }
 
         internal IInteractionTarget FindEligibleTarget() =>
-            ReferenceEquals(InspectedObjective, null) ? FindTarget() : null;
+            !IsModalOpen ? FindTarget() : null;
 
         private IInteractionTarget FindTarget(WorldObjective onlyMarker = null)
         {
@@ -148,9 +178,9 @@ namespace TaskReccoGame.Player
                     continue;
                 }
 
-                bool accepted = IsAccepted(target.Objective);
-                if (target is WorldObjective ?
-                    accepted && target.Objective.Definition.Type != ObjectiveType.Interaction : !accepted)
+                bool accepted = target.Objective != null && IsAccepted(target.Objective);
+                if (target.Objective != null && (target is WorldObjective ?
+                    accepted && target.Objective.Definition.Type != ObjectiveType.Interaction : !accepted))
                 {
                     continue;
                 }
@@ -179,3 +209,4 @@ namespace TaskReccoGame.Player
         }
     }
 }
+

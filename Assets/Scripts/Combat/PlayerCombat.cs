@@ -25,6 +25,10 @@ namespace TaskReccoGame.Combat
         [SerializeField] private LayerMask _enemyLayers;
         [SerializeField] private LayerMask _blockingLayers;
 
+        private PlayerCapabilities _capabilities;
+        public int EffectiveDamage => _capabilities != null ?
+            (int)_capabilities.GetEffectiveValue(CapabilityType.Combat, _damage) : _damage;
+
         private PlayerAnimation _animation;
         private PlayerMovement _movement;
         private PlayerInteraction _interaction;
@@ -53,6 +57,7 @@ namespace TaskReccoGame.Combat
         private void Awake()
         {
             _animation = GetComponent<PlayerAnimation>();
+            _capabilities = GetComponent<PlayerCapabilities>();
             _movement = GetComponent<PlayerMovement>();
             _interaction = GetComponent<PlayerInteraction>();
             _progression = GetComponent<PlayerProgression>();
@@ -89,7 +94,7 @@ namespace TaskReccoGame.Combat
         {
             if (IsAttacking)
             {
-                if (_interaction.InspectedObjective != null || IsCarrying() || (_health != null && (_health.IsHurt || _health.IsDefeated)))
+                if (_interaction.IsModalOpen || IsCarrying() || (_health != null && (_health.IsHurt || _health.IsDefeated)))
                 {
                     EndAttack();
                     return;
@@ -113,7 +118,7 @@ namespace TaskReccoGame.Combat
                 return;
             }
 
-            if (!_attack.WasPressedThisFrame() || Time.time < _nextAttack || _interaction.InspectedObjective != null ||
+            if (!_attack.WasPressedThisFrame() || Time.time < _nextAttack || _interaction.IsModalOpen ||
                 (_health != null && (_health.IsHurt || _health.IsDefeated)))
                 return;
             if (IsCarrying())
@@ -166,7 +171,7 @@ namespace TaskReccoGame.Combat
                     IsBlocked(origin, enemy.transform.position))
                     continue;
 
-                if (!enemy.TryDamageFrom(_progression, _damage, AttackDirection))
+                if (!enemy.TryDamageFrom(_progression, EffectiveDamage, AttackDirection))
                 {
                     message ??= "Accept the combat objective before attacking its enemies.";
                     continue;

@@ -31,7 +31,7 @@ namespace TaskReccoGame.UI
 
         private void LateUpdate()
         {
-            var objective = _interaction.InspectedObjective == null ? FindNearestMarker() : null;
+            var objective = !_interaction.IsModalOpen ? FindNearestMarker() : null;
             if (objective == null)
             {
                 _displayed = null;

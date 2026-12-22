@@ -9,6 +9,11 @@ namespace TaskReccoGame.Player
         [SerializeField] private InputActionReference _moveAction;
         [SerializeField, Min(0f)] private float _movementSpeed = 5f;
 
+        private Progression.PlayerCapabilities _capabilities;
+        private PlayerInteraction _interaction;
+        public float EffectiveSpeed => _movementSpeed * (_capabilities != null ?
+            _capabilities.GetEffectiveValue(Progression.CapabilityType.Movement, 1f) : 1f);
+
         private Rigidbody2D _rigidbody;
         private TaskReccoGame.Combat.PlayerCombat _combat;
         private TaskReccoGame.Combat.PlayerHealth _health;
@@ -19,6 +24,8 @@ namespace TaskReccoGame.Player
         private void Awake()
         {
             _rigidbody = GetComponent<Rigidbody2D>();
+            _capabilities = GetComponent<Progression.PlayerCapabilities>();
+            _interaction = GetComponent<PlayerInteraction>();
             _combat = GetComponent<TaskReccoGame.Combat.PlayerCombat>();
             _health = GetComponent<TaskReccoGame.Combat.PlayerHealth>();
         }
@@ -47,7 +54,7 @@ namespace TaskReccoGame.Player
 
         private void Update()
         {
-            if (_health != null && _health.IsDefeated)
+            if ((_interaction != null && _interaction.UpgradesOpen) || (_health != null && _health.IsDefeated))
             {
                 _movementInput = Vector2.zero;
                 return;
@@ -71,7 +78,7 @@ namespace TaskReccoGame.Player
             if (_combat != null && _combat.IsAttacking)
                 return;
 
-            Vector2 displacement = _movementInput * (_movementSpeed * Time.fixedDeltaTime);
+            Vector2 displacement = _movementInput * (EffectiveSpeed * Time.fixedDeltaTime);
             _rigidbody.MovePosition(_rigidbody.position + displacement);
         }
     }
