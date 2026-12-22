@@ -38,9 +38,12 @@ namespace TaskReccoGame.Player
 
         public bool CanPerceive(WorldObjective objective)
         {
-            return isActiveAndEnabled && objective != null && objective.isActiveAndEnabled &&
-                   (objective.WorldPosition - (Vector2)transform.position).sqrMagnitude <= _radius * _radius;
+            return objective != null && objective.isActiveAndEnabled &&
+                   CanPerceivePosition(objective.WorldPosition);
         }
+
+        internal bool CanPerceivePosition(Vector2 position) =>
+            isActiveAndEnabled && (position - (Vector2)transform.position).sqrMagnitude <= _radius * _radius;
 
         private void Start() => Refresh();
 

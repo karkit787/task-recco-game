@@ -1,15 +1,17 @@
 using System;
 using System.Collections.Generic;
+using TaskReccoGame.Player;
 using TaskReccoGame.Progression;
 using UnityEngine;
 
 namespace TaskReccoGame.Objectives
 {
     [RequireComponent(typeof(Collider2D))]
-    public sealed class WorldObjective : MonoBehaviour
+    public sealed class WorldObjective : MonoBehaviour, IInteractionTarget
     {
         [SerializeField] private string _instanceId;
         [SerializeField] private ObjectiveDefinition _definition;
+        [SerializeField] private string _displayNameOverride;
         [SerializeField] private SpriteRenderer _marker;
         [SerializeField] private Color _completedColor = Color.gray;
 
@@ -21,19 +23,30 @@ namespace TaskReccoGame.Objectives
 
         public string InstanceId => _instanceId;
         public ObjectiveDefinition Definition => _definition;
+        public string DisplayName => string.IsNullOrWhiteSpace(_displayNameOverride) ? _definition.DisplayName : _displayNameOverride;
         public Vector2 WorldPosition => transform.position;
+        public Vector2 TrackingDestination => WorldPosition;
         public ObjectiveState State => _instance?.State ?? ObjectiveState.Available;
         public bool IsAvailable => isActiveAndEnabled && _instance?.State == ObjectiveState.Available;
+        public int CollectionProgress => _instance?.CollectionProgress ?? 0;
+        public int RequiredQuantity => _definition != null ? _definition.RequiredQuantity : 0;
+
+        string IInteractionTarget.InteractionId => InstanceId;
+        WorldObjective IInteractionTarget.Objective => this;
+        bool IInteractionTarget.CanInteract => IsAvailable;
 
         public event Action<WorldObjective> Completed;
+        internal event Action<WorldObjective> Unavailable;
 
         private void Awake()
         {
             if (_definition == null || string.IsNullOrWhiteSpace(_definition.Id) ||
-                string.IsNullOrWhiteSpace(_instanceId) || _definition.Type != ObjectiveType.Interaction ||
+                string.IsNullOrWhiteSpace(_instanceId) ||
+                (_definition.Type != ObjectiveType.Interaction && _definition.Type != ObjectiveType.Collection) ||
+                (_definition.Type == ObjectiveType.Collection && _definition.RequiredQuantity <= 0) ||
                 _definition.CoinReward < 0 || _definition.ScoreReward < 0)
             {
-                Debug.LogError("WorldObjective requires a valid Interaction definition, rewards, and instance ID.", this);
+                Debug.LogError("WorldObjective requires a valid Interaction or Collection definition and instance ID.", this);
                 enabled = false;
                 return;
             }
@@ -52,6 +65,7 @@ namespace TaskReccoGame.Objectives
         private void OnDisable()
         {
             _activeObjectives.Remove(this);
+            Unavailable?.Invoke(this);
         }
 
         internal void SetMarkerVisible(bool visible)
@@ -62,11 +76,33 @@ namespace TaskReccoGame.Objectives
             }
         }
 
-        public void Interact(PlayerProgression player)
+        public void Interact(PlayerProgression player) => TryInteract(player);
+
+        bool IInteractionTarget.TryInteract(PlayerProgression player) => TryInteract(player);
+
+        private bool TryInteract(PlayerProgression player) =>
+            IsAvailable && _definition.Type == ObjectiveType.Interaction && IsAcceptedBy(player) && TryComplete(player);
+
+        internal bool TryRecordCollection(PlayerProgression player, CollectibleResource resource)
         {
-            if (!IsAvailable || player == null || !_instance.TryComplete())
+            if (!IsAvailable || !IsAcceptedBy(player) || resource.Objective != this || resource.IsCollected ||
+                !_instance.TryAddCollection())
             {
-                return;
+                return false;
+            }
+
+            // Update the resource before notifying any completion listeners.
+            resource.MarkCollected();
+            Debug.Log($"{DisplayName}: {CollectionProgress}/{RequiredQuantity}", this);
+            TryComplete(player);
+            return true;
+        }
+
+        private bool TryComplete(PlayerProgression player)
+        {
+            if (!_instance.TryComplete())
+            {
+                return false;
             }
 
             player.AddCoins(_definition.CoinReward);
@@ -77,10 +113,15 @@ namespace TaskReccoGame.Objectives
                 _marker.color = _completedColor;
             }
 
-            Debug.Log($"Objective completed: {_definition.DisplayName} ({_instanceId}). " +
+            Debug.Log($"Objective completed: {DisplayName} ({_instanceId}). " +
                       $"Coins +{_definition.CoinReward} (total {player.Coins}), " +
                       $"Score +{_definition.ScoreReward} (total {player.Score}).", this);
             Completed?.Invoke(this);
+            return true;
         }
+
+        private bool IsAcceptedBy(PlayerProgression player) =>
+            player != null && player.TryGetComponent<PlayerActiveObjectives>(out var active) &&
+            active.IsAccepted(InstanceId);
     }
 }

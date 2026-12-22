@@ -7,7 +7,9 @@ namespace TaskReccoGame.Objectives
     {
         [SerializeField] private string _id;
         [SerializeField] private string _displayName;
+        [SerializeField] private string _instruction;
         [SerializeField] private ObjectiveType _type;
+        [SerializeField, Min(1)] private int _requiredQuantity = 1;
         [SerializeField, Min(0)] private int _coinReward;
         [SerializeField, Min(0)] private int _scoreReward;
         [SerializeField] private ObjectiveDifficulty _difficulty;
@@ -15,7 +17,11 @@ namespace TaskReccoGame.Objectives
 
         public string Id => _id;
         public string DisplayName => _displayName;
+        public string Instruction => _instruction;
+        public string CompletionInstruction => !string.IsNullOrWhiteSpace(_instruction) ? _instruction :
+            _type == ObjectiveType.Collection ? "Collect resources" : "Approach the marker and press E";
         public ObjectiveType Type => _type;
+        public int RequiredQuantity => _type == ObjectiveType.Collection ? _requiredQuantity : 0;
         public int CoinReward => _coinReward;
         public int ScoreReward => _scoreReward;
         public ObjectiveDifficulty Difficulty => _difficulty;
@@ -23,6 +29,7 @@ namespace TaskReccoGame.Objectives
 
         private void OnValidate()
         {
+            _requiredQuantity = Mathf.Max(1, _requiredQuantity);
             _coinReward = Mathf.Max(0, _coinReward);
             _scoreReward = Mathf.Max(0, _scoreReward);
         }

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using TaskReccoGame.Objectives;
 using TaskReccoGame.Progression;
@@ -6,7 +7,7 @@ using UnityEngine.InputSystem;
 
 namespace TaskReccoGame.Player
 {
-    [RequireComponent(typeof(PlayerProgression))]
+    [RequireComponent(typeof(PlayerProgression), typeof(PlayerActiveObjectives))]
     public sealed class PlayerInteraction : MonoBehaviour
     {
         [SerializeField] private InputActionAsset _inputActions;
@@ -15,13 +16,21 @@ namespace TaskReccoGame.Player
 
         private PlayerProgression _progression;
         private PlayerPerception _perception;
+        private PlayerActiveObjectives _activeObjectives;
         private InputAction _interactAction;
         private readonly List<Collider2D> _hits = new();
+        private readonly HashSet<IInteractionTarget> _visited = new();
+        private int _inspectionClosedFrame = -1;
+
+        internal event Action<WorldObjective> InteractionSucceeded;
+        internal event Action InspectionChanged;
+        public WorldObjective InspectedObjective { get; private set; }
 
         private void Awake()
         {
             _progression = GetComponent<PlayerProgression>();
             _perception = GetComponent<PlayerPerception>();
+            _activeObjectives = GetComponent<PlayerActiveObjectives>();
             if (_inputActions != null)
             {
                 _interactAction = _inputActions.FindAction("Player/Interact");
@@ -30,9 +39,10 @@ namespace TaskReccoGame.Player
 
         private void OnEnable()
         {
-            if (_interactAction == null || _interactableLayers.value == 0 || _interactionRadius <= 0f)
+            if (_interactAction == null || _perception == null || _activeObjectives == null ||
+                _interactableLayers.value == 0 || _interactionRadius <= 0f)
             {
-                Debug.LogError("PlayerInteraction requires Player/Interact, a positive radius, and interactable layers.", this);
+                Debug.LogError("PlayerInteraction requires perception, active objectives, and a configured Interact action.", this);
                 enabled = false;
                 return;
             }
@@ -42,6 +52,7 @@ namespace TaskReccoGame.Player
 
         private void OnDisable()
         {
+            CloseInspection();
             if (_interactAction != null)
             {
                 _interactAction.Disable();
@@ -50,9 +61,66 @@ namespace TaskReccoGame.Player
 
         private void Update()
         {
-            if (!_interactAction.WasPressedThisFrame())
+            if (!ReferenceEquals(InspectedObjective, null))
+            {
+                if (Keyboard.current?.escapeKey.wasPressedThisFrame == true ||
+                    !_perception.CanPerceive(InspectedObjective) || !InspectedObjective.IsAvailable ||
+                    (InspectedObjective.WorldPosition - (Vector2)transform.position).sqrMagnitude > _interactionRadius * _interactionRadius)
+                {
+                    CloseInspection();
+                }
+                return;
+            }
+
+            if (_inspectionClosedFrame == Time.frameCount || !_interactAction.WasPressedThisFrame())
             {
                 return;
+            }
+
+            var target = FindEligibleTarget();
+            if (target is WorldObjective marker && !IsAccepted(marker))
+            {
+                InspectedObjective = marker;
+                InspectionChanged?.Invoke();
+            }
+            else if (target != null && target.TryInteract(_progression))
+            {
+                InteractionSucceeded?.Invoke(target.Objective);
+            }
+        }
+
+        internal bool IsAccepted(WorldObjective objective) => _activeObjectives.IsAccepted(objective.InstanceId);
+
+        internal void AcceptInspected()
+        {
+            var objective = InspectedObjective;
+            if (objective != null && !IsAccepted(objective) && FindTarget(objective) != null)
+            {
+                _activeObjectives.TryAccept(objective);
+            }
+            CloseInspection();
+        }
+
+        internal void CloseInspection()
+        {
+            if (ReferenceEquals(InspectedObjective, null))
+            {
+                return;
+            }
+
+            InspectedObjective = null;
+            _inspectionClosedFrame = Time.frameCount;
+            InspectionChanged?.Invoke();
+        }
+
+        internal IInteractionTarget FindEligibleTarget() =>
+            ReferenceEquals(InspectedObjective, null) ? FindTarget() : null;
+
+        private IInteractionTarget FindTarget(WorldObjective onlyMarker = null)
+        {
+            if (!isActiveAndEnabled || !_perception.isActiveAndEnabled)
+            {
+                return null;
             }
 
             Vector2 position = transform.position;
@@ -60,35 +128,41 @@ namespace TaskReccoGame.Player
             filter.SetLayerMask(_interactableLayers);
             Physics2D.OverlapCircle(position, _interactionRadius, filter, _hits);
 
-            WorldObjective nearest = null;
+            IInteractionTarget nearest = null;
             float bestDistance = float.PositiveInfinity;
+            _visited.Clear();
             foreach (var hit in _hits)
             {
-                var objective = hit.GetComponentInParent<WorldObjective>();
-                if (objective == null || objective == nearest || !objective.IsAvailable ||
-                    (_perception != null && _perception.isActiveAndEnabled && !_perception.CanPerceive(objective)))
+                var target = hit.GetComponentInParent<IInteractionTarget>();
+                if (target == null || !_visited.Add(target) || !target.CanInteract ||
+                    (onlyMarker != null && !ReferenceEquals(target, onlyMarker)) ||
+                    !_perception.CanPerceivePosition(target.WorldPosition))
                 {
                     continue;
                 }
 
-                float distance = (objective.WorldPosition - position).sqrMagnitude;
+                bool accepted = IsAccepted(target.Objective);
+                if (target is CollectibleResource ? !accepted :
+                    accepted && target.Objective.Definition.Type == ObjectiveType.Collection)
+                {
+                    continue;
+                }
+
+                float distance = (target.WorldPosition - position).sqrMagnitude;
                 if (distance > _interactionRadius * _interactionRadius)
                 {
                     continue;
                 }
 
                 if (distance < bestDistance ||
-                    (distance == bestDistance && string.CompareOrdinal(objective.InstanceId, nearest.InstanceId) < 0))
+                    (distance == bestDistance && string.CompareOrdinal(target.InteractionId, nearest.InteractionId) < 0))
                 {
-                    nearest = objective;
+                    nearest = target;
                     bestDistance = distance;
                 }
             }
 
-            if (nearest != null)
-            {
-                nearest.Interact(_progression);
-            }
+            return nearest;
         }
 
         private void OnDrawGizmosSelected()
