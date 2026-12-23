@@ -117,6 +117,7 @@ namespace TaskReccoGame.Tests
             }
             Assert.That(CandidateIds(), Is.Empty);
             var progression = _player.GetComponent("PlayerProgression");
+            Assert.That(RankedIds(), Is.Empty);
             progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 70 });
             var upgrade = _player.GetComponent("PlayerUpgradeService");
             var purchase = upgrade.GetType().GetMethod("TryPurchase");
@@ -126,10 +127,12 @@ namespace TaskReccoGame.Tests
             var expected = objectives.Select(o => Read<string>(o, "InstanceId")).OrderBy(id => id, StringComparer.Ordinal).ToArray();
             Assert.That(CandidateIds(), Is.EqualTo(expected));
             Assert.That(CandidateIds(), Is.EqualTo(expected));
+            Assert.That(RankedIds(), Is.EquivalentTo(expected));
             Assert.That(Accepted(), Is.Empty);
             foreach (var objective in objectives)
                 Assert.That(TryAccept(objective), Is.True);
             Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(RankedIds(), Is.Empty);
             Assert.That(Read<IEnumerable>(knowledge, "UtilisedQueue"), Is.Empty);
         }
 
@@ -240,6 +243,241 @@ namespace TaskReccoGame.Tests
             return service.GetType().GetMethod("GetCandidates").Invoke(service, new object[] { _player.GetComponent("PlayerActiveObjectives") });
         }
 
+        private string[] RankedIds()
+        {
+            var service = GameObject.Find("System Knowledge").GetComponent("RecommendationRankingService");
+            var rank = service.GetType().GetMethod("Rank");
+            var context = rank.GetParameters()[1].ParameterType.GetMethod("FromPermittedCurrentPosition")
+                .Invoke(null, new object[] { (Vector2)_player.transform.position });
+            var report = rank.Invoke(service, new[] { _player.GetComponent("PlayerActiveObjectives"), context });
+            Assert.That(((IList)Property(report, "Ranked")).IsReadOnly, Is.True);
+            return Records(report, "Ranked").Select(item => (string)Property(item, "InstanceId")).ToArray();
+        }
+
+        [UnityTest]
+        public IEnumerator RankingUsesAuthorizedSnapshotsAndPreservesState()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var progression = _player.GetComponent("PlayerProgression");
+            var training = Objective("TrainingMarker");
+            var square = Objective("SquareMarker");
+            var service = knowledge.GetComponent("RecommendationRankingService");
+            Assert.That(service, Is.Not.Null);
+            var rank = service.GetType().GetMethod("Rank");
+            var contextType = rank.GetParameters()[1].ParameterType;
+            var fixture = contextType.GetMethod("FromDevelopmentFixture");
+            object Context(Vector2 position) => fixture.Invoke(null, new object[] { position });
+            object[] Rank(object context) => Records(rank.Invoke(service,
+                new[] { _player.GetComponent("PlayerActiveObjectives"), context }), "Ranked");
+            void Share() => Assert.That(knowledge.GetType().GetMethod("TryContribute")
+                .Invoke(knowledge, new object[] { perception }), Is.True);
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(training.transform.position);
+            var original = Context(training.transform.position);
+            Assert.That(Rank(original), Is.Empty);
+            Share();
+            Share();
+            var contribution = Records(knowledge, "ContributionHistory").Last();
+            var snapshot = contextType.GetMethod("FromAuthorizedSnapshot").Invoke(null, new[] { contribution });
+            var first = Rank(original).Single();
+            var breakdown = Property(first, "Breakdown");
+            Assert.That((double)Property(breakdown, "DistanceScore"), Is.EqualTo(1).Within(1e-6));
+            Assert.That((double)Property(breakdown, "CoinScore"), Is.EqualTo(10d / 60).Within(1e-6));
+            Assert.That((double)Property(breakdown, "ScoreRewardScore"), Is.EqualTo(0.2).Within(1e-6));
+            Assert.That((double)Property(breakdown, "SuitabilityScore"), Is.EqualTo(1));
+            double sum = new[] { "Distance", "Coin", "Score", "Suitability" }
+                .Sum(factor => (double)Property(breakdown, factor + "WeightedContribution"));
+            Assert.That((double)Property(breakdown, "DistanceWeightedContribution"), Is.EqualTo(0.35).Within(1e-7));
+            Assert.That((double)Property(breakdown, "CoinWeightedContribution"), Is.EqualTo(0.25 * 10 / 60).Within(1e-7));
+            Assert.That((double)Property(breakdown, "ScoreWeightedContribution"), Is.EqualTo(0.05).Within(1e-7));
+            Assert.That((double)Property(breakdown, "SuitabilityWeightedContribution"), Is.EqualTo(0.15).Within(1e-7));
+            Assert.That((double)Property(breakdown, "TotalUtility"), Is.EqualTo(sum).Within(1e-12));
+            Assert.That(sum, Is.InRange(0d, 1d));
+            Assert.That((double)Property(Property(Rank(Context((Vector2)training.transform.position + Vector2.right * 15)).Single(),
+                "Breakdown"), "DistanceScore"), Is.EqualTo(0.5).Within(1e-6));
+            Assert.That((double)Property(Property(Rank(Context((Vector2)training.transform.position + Vector2.right * 40)).Single(),
+                "Breakdown"), "DistanceScore"), Is.Zero);
+            yield return MoveTo(square.transform.position);
+            Assert.That(Rank(snapshot).Single(), Is.Not.Null);
+            Assert.That(Property(Property(Rank(snapshot).Single(), "Breakdown"), "Distance"),
+                Is.EqualTo(Property(breakdown, "Distance")).Within(1e-5));
+            Share();
+            var before = Records(knowledge, "SystemQueue");
+            var history = Records(knowledge, "ContributionHistory");
+            int coins = Read<int>(progression, "Coins");
+            int score = Read<int>(progression, "Score");
+            var results = Rank(original);
+            Assert.That(results.Length, Is.EqualTo(2));
+            Assert.That(Property(results[0], "InstanceId"), Is.EqualTo(Read<string>(training, "InstanceId")));
+            Assert.That(Rank(original).Select(item => Property(item, "InstanceId")),
+                Is.EqualTo(results.Select(item => Property(item, "InstanceId"))));
+            Assert.That(Records(knowledge, "SystemQueue"), Is.EqualTo(before));
+            Assert.That(Records(knowledge, "ContributionHistory"), Is.EqualTo(history));
+            Assert.That(Read<int>(progression, "Coins"), Is.EqualTo(coins));
+            Assert.That(Read<int>(progression, "Score"), Is.EqualTo(score));
+            // Reobserve in the opposite order; the contribution sequence is irrelevant to utility.
+            Share();
+            yield return MoveTo(training.transform.position);
+            Share();
+            Assert.That(Rank(original).Select(item => Property(item, "InstanceId")),
+                Is.EqualTo(results.Select(item => Property(item, "InstanceId"))));
+            Assert.That(TryAccept(training), Is.True);
+            Assert.That(Rank(original).Select(item => Property(item, "InstanceId")),
+                Is.EqualTo(new[] { Read<string>(square, "InstanceId") }));
+            training.GetType().GetMethod("Interact").Invoke(training, new object[] { progression });
+            Assert.That(Rank(original).Length, Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator RankingSuitabilityTracksRelevantProgressionAndUsesObservedRewards()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var objective = Objective("TrainingMarker");
+            var service = knowledge.GetComponent("RecommendationRankingService");
+            var rank = service.GetType().GetMethod("Rank");
+            var fixture = rank.GetParameters()[1].ParameterType.GetMethod("FromDevelopmentFixture");
+            object context = fixture.Invoke(null, new object[] { (Vector2)objective.transform.position });
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var definitionField = objective.GetType().GetField("_definition", flags);
+            var original = (ScriptableObject)definitionField.GetValue(objective);
+            var definition = UnityEngine.Object.Instantiate(original);
+            var configuration = Property(service, "Configuration");
+            var evaluator = service.GetType().Assembly.GetType("TaskReccoGame.Recommendations.RecommendationUtility")
+                .GetMethod("Evaluate", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(objective.transform.position);
+            definitionField.SetValue(objective, definition);
+            try
+            {
+                void Set(string field, object value) => definition.GetType().GetField(field, flags).SetValue(definition, value);
+                void EnumField(string field, string value) =>
+                    Set(field, Enum.Parse(definition.GetType().GetField(field, flags).FieldType, value));
+                object Share()
+                {
+                    Assert.That(knowledge.GetType().GetMethod("TryContribute")
+                        .Invoke(knowledge, new object[] { perception }), Is.True);
+                    return Records(knowledge, "SystemQueue").Single();
+                }
+                object Evaluate(object record, int gathering) => evaluator.Invoke(null, new object[]
+                {
+                    record, (Vector2)objective.transform.position, 1, 1, gathering, 1, configuration
+                });
+                EnumField("_type", "Collection");
+                foreach (string difficulty in new[] { "Easy", "Medium", "Hard" })
+                {
+                    EnumField("_difficulty", difficulty);
+                    var record = Share();
+                    int matching = Array.IndexOf(new[] { "Easy", "Medium", "Hard" }, difficulty) + 1;
+                    for (int level = 1; level <= 3; level++)
+                    {
+                        var suitability = (double)Property(Evaluate(record, level), "SuitabilityScore");
+                        Assert.That(suitability, Is.EqualTo(1d / (1 + Math.Abs(matching - level))).Within(1e-12));
+                        Assert.That(suitability, Is.InRange(0d, 1d));
+                    }
+                }
+                Set("_coinReward", 30);
+                Set("_scoreReward", 50);
+                Share();
+                Set("_coinReward", 90);
+                Set("_scoreReward", 150);
+                object Breakdown() => Property(Records(rank.Invoke(service,
+                    new[] { _player.GetComponent("PlayerActiveObjectives"), context }), "Ranked").Single(), "Breakdown");
+                Assert.That((double)Property(Breakdown(), "CoinScore"), Is.EqualTo(0.5));
+                Assert.That((double)Property(Breakdown(), "ScoreRewardScore"), Is.EqualTo(0.5));
+                Share();
+                Assert.That((double)Property(Breakdown(), "CoinScore"), Is.EqualTo(1));
+                Assert.That((double)Property(Breakdown(), "ScoreRewardScore"), Is.EqualTo(1));
+                Assert.That(Property(definition, "CoinReward"), Is.EqualTo(90));
+                Assert.That(Property(definition, "ScoreReward"), Is.EqualTo(150));
+                Set("_coinReward", 0);
+                Set("_scoreReward", 0);
+                Share();
+                Assert.That((double)Property(Breakdown(), "CoinScore"), Is.Zero);
+                Assert.That((double)Property(Breakdown(), "ScoreRewardScore"), Is.Zero);
+            }
+            finally
+            {
+                definitionField.SetValue(objective, original);
+                UnityEngine.Object.Destroy(definition);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RankingValidatesRequestsAndUsesOrdinalTies()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var service = knowledge.GetComponent("RecommendationRankingService");
+            var rank = service.GetType().GetMethod("Rank");
+            var contextType = rank.GetParameters()[1].ParameterType;
+            var fixture = contextType.GetMethod("FromDevelopmentFixture");
+            object context = fixture.Invoke(null, new object[] { Vector2.zero });
+            object[] args = { _player.GetComponent("PlayerActiveObjectives"), context };
+            Assert.That(Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                fixture.Invoke(null, new object[] { new Vector2(float.NaN, 0) })).InnerException, Is.TypeOf<ArgumentException>());
+            Assert.That(Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                rank.Invoke(service, new[] { args[0], null })).InnerException, Is.TypeOf<ArgumentNullException>());
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var configField = service.GetType().GetField("_config", flags);
+            var saved = (ScriptableObject)configField.GetValue(service);
+            var config = UnityEngine.Object.Instantiate(saved);
+            configField.SetValue(service, config);
+            try
+            {
+                void Set(string field, float value) => config.GetType().GetField(field, flags).SetValue(config, value);
+                void Invalid() => Assert.That(Assert.Throws<System.Reflection.TargetInvocationException>(() =>
+                    rank.Invoke(service, args)).InnerException, Is.TypeOf<InvalidOperationException>());
+                configField.SetValue(service, null);
+                Invalid();
+                configField.SetValue(service, config);
+                var capabilities = (Behaviour)_player.GetComponent("PlayerCapabilities");
+                capabilities.enabled = false;
+                try { Invalid(); }
+                finally { capabilities.enabled = true; }
+                Set("_referenceDistance", 0); Invalid();
+                Set("_referenceDistance", 30);
+                Set("_referenceCoins", float.PositiveInfinity); Invalid();
+                Set("_referenceCoins", 60);
+                Set("_referenceScore", -1); Invalid();
+                Set("_referenceScore", 100);
+                Set("_suitabilityGapPenalty", float.NaN); Invalid();
+                Set("_suitabilityGapPenalty", 1);
+                Set("_coinWeight", float.NaN); Invalid();
+                Set("_coinWeight", float.PositiveInfinity); Invalid();
+                Set("_coinWeight", -1); Invalid();
+                Set("_distanceWeight", 0);
+                Set("_coinWeight", 0);
+                Set("_scoreWeight", 0);
+                Set("_suitabilityWeight", 0); Invalid();
+                Set("_suitabilityWeight", 5);
+                var objectives = new[] { Objective("TrainingMarker"), Objective("SquareMarker") };
+                SetRadius(perception, 0.5f);
+                foreach (var objective in objectives)
+                {
+                    yield return MoveTo(objective.transform.position);
+                    Assert.That(knowledge.GetType().GetMethod("TryContribute")
+                        .Invoke(knowledge, new object[] { perception }), Is.True);
+                }
+                var results = Records(rank.Invoke(service, args), "Ranked");
+                Assert.That(results.Select(item => Property(item, "InstanceId")),
+                    Is.EqualTo(objectives.Select(o => Read<string>(o, "InstanceId")).OrderBy(id => id, StringComparer.Ordinal)));
+                foreach (var item in results)
+                    Assert.That((double)Property(Property(item, "Breakdown"), "TotalUtility"), Is.EqualTo(1));
+                Set("_suitabilityWeight", 0);
+                Set("_distanceWeight", 10);
+                args[1] = fixture.Invoke(null, new object[] { (Vector2)objectives[0].transform.position });
+                Assert.That(Property(Records(rank.Invoke(service, args), "Ranked")[0], "InstanceId"),
+                    Is.EqualTo(Read<string>(objectives[0], "InstanceId")));
+            }
+            finally
+            {
+                configField.SetValue(service, saved);
+                UnityEngine.Object.Destroy(config);
+            }
+        }
+
         private static object Property(object target, string name) => target.GetType().GetProperty(name).GetValue(target);
         private static object[] Records(object result, string name) => ((IEnumerable)Property(result, name)).Cast<object>().ToArray();
         private string[] CandidateIds() => Records(CandidateReport(), "Candidates").Select(r => (string)Property(r, "InstanceId")).ToArray();
@@ -307,6 +545,7 @@ namespace TaskReccoGame.Tests
             Assert.That(panel.gameObject.activeSelf, Is.False);
             Assert.That(Read<bool>(interaction, "IsModalOpen"), Is.False);
             Assert.That(History(), Is.Empty);
+            Assert.That(RankedIds(), Is.Empty);
             Choice("Share Information").onClick.Invoke();
             Assert.That(History(), Is.Empty);
             yield return PressE();

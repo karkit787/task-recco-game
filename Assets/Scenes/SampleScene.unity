@@ -10300,6 +10300,7 @@ GameObject:
   - component: {fileID: 1819249218}
   - component: {fileID: 1819249217}
   - component: {fileID: 1819249219}
+  - component: {fileID: 1819249220}
   m_Layer: 0
   m_Name: System Knowledge
   m_TagString: Untagged
@@ -10349,6 +10350,20 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::TaskReccoGame.Recommendations.RecommendationCandidateService
   _knowledge: {fileID: 1819249217}
+--- !u!114 &1819249220
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1819249216}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 276c78db16f54a5498dc993d0b6d4a3f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::TaskReccoGame.Recommendations.RecommendationRankingService
+  _candidates: {fileID: 1819249219}
+  _config: {fileID: 11400000, guid: 84e0471d5113c8f41b7342134efc8c72, type: 2}
 --- !u!1 &1824076265
 GameObject:
   m_ObjectHideFlags: 0

@@ -10,6 +10,11 @@ namespace TaskReccoGame.Editor
     [CustomEditor(typeof(SystemKnowledgeService))]
     public sealed class SystemKnowledgeServiceEditor : UnityEditor.Editor
     {
+        private Vector2 _developmentPosition;
+        private RecommendationRankingResult _ranking;
+        private string _rankingError;
+        private string _rankingSource;
+
         public override bool RequiresConstantRepaint() => Application.isPlaying;
 
         public override void OnInspectorGUI()
@@ -33,6 +38,7 @@ namespace TaskReccoGame.Editor
 
             EditorGUILayout.Space();
             DrawCandidates(service);
+            DrawRanking(service);
             EditorGUILayout.LabelField("Development-only test actions", EditorStyles.boldLabel);
             var sources = serializedObject.FindProperty("_authorizedSources");
             for (int i = 0; i < sources.arraySize; i++)
@@ -43,6 +49,56 @@ namespace TaskReccoGame.Editor
             }
             if (GUILayout.Button("Retain contributions for next cycle"))
                 service.RetainContributions();
+        }
+
+        private void DrawRanking(SystemKnowledgeService knowledge)
+        {
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("Recommendation ranking diagnostics", EditorStyles.boldLabel);
+            var service = knowledge.GetComponent<RecommendationRankingService>();
+            if (service == null)
+            {
+                EditorGUILayout.HelpBox("Run ranking setup in Edit Mode.", MessageType.Info);
+                return;
+            }
+            EditorGUILayout.LabelField("Configuration", service.Configuration != null ? service.Configuration.name : "(missing)");
+            _developmentPosition = EditorGUILayout.Vector2Field("Development fixture position", _developmentPosition);
+            var sources = serializedObject.FindProperty("_authorizedSources");
+            for (int i = 0; i < sources.arraySize; i++)
+            {
+                var source = sources.GetArrayElementAtIndex(i).objectReferenceValue as PlayerPerception;
+                if (source == null || !source.TryGetComponent<PlayerActiveObjectives>(out var active)) continue;
+                if (!GUILayout.Button($"Rank using development fixture: {source.KnowledgeSourceId}")) continue;
+                _ranking = null;
+                _rankingError = null;
+                _rankingSource = source.KnowledgeSourceId;
+                try
+                {
+                    _ranking = service.Rank(active, RecommendationRankingContext.FromDevelopmentFixture(_developmentPosition));
+                }
+                catch (System.Exception exception)
+                {
+                    _rankingError = exception.Message;
+                }
+            }
+            if (_rankingError != null) EditorGUILayout.HelpBox(_rankingError, MessageType.Error);
+            if (_ranking == null) return;
+            EditorGUILayout.LabelField($"Last request: {_rankingSource} | {_ranking.ConfigurationName}");
+            EditorGUILayout.LabelField($"Candidates: {_ranking.CandidateCount} | {_ranking.Context.Source}");
+            EditorGUILayout.LabelField("Position used", _ranking.Context.PlayerPosition.ToString());
+            EditorGUILayout.LabelField("Tie-break: exact utility, then ordinal instance ID");
+            for (int i = 0; i < _ranking.Ranked.Count; i++)
+            {
+                var item = _ranking.Ranked[i];
+                var score = item.Breakdown;
+                EditorGUILayout.LabelField($"{i + 1}. {item.DisplayName} | {item.InstanceId}", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField($"Observed position: {item.Objective.Location} | Distance: {score.Distance:F4}");
+                EditorGUILayout.LabelField("Distance", $"{score.DistanceScore:F6} × weight = {score.DistanceWeightedContribution:F6}");
+                EditorGUILayout.LabelField("Coins", $"{score.CoinScore:F6} × weight = {score.CoinWeightedContribution:F6}");
+                EditorGUILayout.LabelField("Score", $"{score.ScoreRewardScore:F6} × weight = {score.ScoreWeightedContribution:F6}");
+                EditorGUILayout.LabelField("Suitability", $"{score.SuitabilityScore:F6} × weight = {score.SuitabilityWeightedContribution:F6}");
+                EditorGUILayout.LabelField("Total utility", score.TotalUtility.ToString("G17"));
+            }
         }
 
         private void DrawCandidates(SystemKnowledgeService knowledge)
