@@ -49,6 +49,204 @@ namespace TaskReccoGame.Tests
         }
 
         [UnityTest]
+        public IEnumerator CandidatesRespectKnowledgeAndAcceptanceBoundaries()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var training = Objective("TrainingMarker");
+            var square = Objective("SquareMarker");
+            string trainingId = Read<string>(training, "InstanceId");
+            string squareId = Read<string>(square, "InstanceId");
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(training.transform.position);
+            Assert.That(Perceived(perception), Has.Member(training));
+            Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(TryAccept(square), Is.True);
+            Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(Read<IEnumerable>(knowledge, "SystemQueue"), Is.Empty);
+            Share();
+            Share();
+            Assert.That(CandidateIds(), Is.EqualTo(new[] { trainingId }));
+            var snapshot = CandidateReport();
+            Assert.That(((IList)Property(snapshot, "Candidates")).IsReadOnly, Is.True);
+            yield return MoveTo(square.transform.position);
+            Assert.That(Perceived(perception), Has.No.Member(training));
+            Share();
+            Assert.That(CandidateIds(), Is.EqualTo(new[] { trainingId }));
+            Assert.That(CandidateReason(squareId), Is.EqualTo("AlreadyAccepted"));
+            Assert.That(Read<IEnumerable>(knowledge, "UtilisedQueue"), Is.Empty);
+            var other = new GameObject("Other requesting player");
+            try
+            {
+                other.AddComponent(_player.GetComponent("PlayerCapabilities").GetType());
+                var otherActive = other.AddComponent(_player.GetComponent("PlayerActiveObjectives").GetType());
+                var service = knowledge.GetComponent("RecommendationCandidateService");
+                var otherResult = service.GetType().GetMethod("GetCandidates").Invoke(service, new object[] { otherActive });
+                Assert.That(Records(otherResult, "Candidates").Select(r => (string)Property(r, "InstanceId")),
+                    Is.EqualTo(new[] { squareId, trainingId }.OrderBy(id => id, StringComparer.Ordinal)));
+            }
+            finally { UnityEngine.Object.Destroy(other); }
+            Assert.That(TryAccept(training), Is.True);
+            Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(CandidateReason(trainingId), Is.EqualTo("AlreadyAccepted"));
+            Assert.That(Read<IEnumerable>(knowledge, "SystemQueue").Cast<object>().Count(), Is.EqualTo(2));
+            training.GetType().GetMethod("Interact").Invoke(training, new object[] { _player.GetComponent("PlayerProgression") });
+            Assert.That(Read<IEnumerable>(knowledge, "UtilisedQueue"), Has.Member(trainingId));
+            Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(Records(snapshot, "Candidates").Length, Is.EqualTo(1));
+
+            void Share() => Assert.That(knowledge.GetType().GetMethod("TryContribute").Invoke(knowledge, new object[] { perception }), Is.True);
+        }
+
+        [UnityTest]
+        public IEnumerator CandidatesUpdateImmediatelyAfterCapabilityPurchases()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var combat = Objective("ClearRedSlimes");
+            var gathering = Objective("GatherCrystalShards");
+            var movement = Objective("UrgentTownDelivery");
+            var objectives = new[] { combat, gathering, movement };
+            SetRadius(perception, 0.5f);
+            foreach (var objective in objectives)
+            {
+                yield return MoveTo(objective.transform.position);
+                Assert.That(knowledge.GetType().GetMethod("TryContribute").Invoke(knowledge, new object[] { perception }), Is.True);
+                Assert.That(CandidateReason(Read<string>(objective, "InstanceId")), Is.EqualTo("InsufficientCapability"));
+                Assert.That(TryAccept(objective), Is.False);
+            }
+            Assert.That(CandidateIds(), Is.Empty);
+            var progression = _player.GetComponent("PlayerProgression");
+            progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 70 });
+            var upgrade = _player.GetComponent("PlayerUpgradeService");
+            var purchase = upgrade.GetType().GetMethod("TryPurchase");
+            var capabilityType = purchase.GetParameters()[0].ParameterType;
+            foreach (string type in new[] { "Combat", "Gathering", "Movement" })
+                Assert.That(purchase.Invoke(upgrade, new object[] { Enum.Parse(capabilityType, type), 1, null }), Is.True);
+            var expected = objectives.Select(o => Read<string>(o, "InstanceId")).OrderBy(id => id, StringComparer.Ordinal).ToArray();
+            Assert.That(CandidateIds(), Is.EqualTo(expected));
+            Assert.That(CandidateIds(), Is.EqualTo(expected));
+            Assert.That(Accepted(), Is.Empty);
+            foreach (var objective in objectives)
+                Assert.That(TryAccept(objective), Is.True);
+            Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(Read<IEnumerable>(knowledge, "UtilisedQueue"), Is.Empty);
+        }
+
+        [UnityTest]
+        public IEnumerator CandidatesExcludeStaleMissingAndUtilisedRecordsWithoutMutation()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var training = Objective("TrainingMarker");
+            var square = Objective("SquareMarker");
+            string trainingId = Read<string>(training, "InstanceId");
+            string squareId = Read<string>(square, "InstanceId");
+            SetRadius(perception, 0.5f);
+            foreach (var objective in new[] { training, square })
+            {
+                yield return MoveTo(objective.transform.position);
+                Assert.That(knowledge.GetType().GetMethod("TryContribute").Invoke(knowledge, new object[] { perception }), Is.True);
+            }
+            Assert.That(CandidateIds(), Is.EqualTo(new[] { squareId, trainingId }.OrderBy(id => id, StringComparer.Ordinal)));
+            var before = Read<IEnumerable>(knowledge, "SystemQueue").Cast<object>().ToArray();
+            ((Behaviour)training).enabled = false;
+            Assert.That(CandidateReason(trainingId), Is.EqualTo("MissingObjective"));
+            Assert.That(CandidateIds(), Is.EqualTo(new[] { squareId }));
+            Assert.That(Read<IEnumerable>(knowledge, "SystemQueue"), Is.EqualTo(before));
+            ((Behaviour)training).enabled = true;
+            Assert.That(CandidateReason(trainingId), Is.EqualTo("Included"));
+            Assert.That(knowledge.GetType().GetMethod("TryMarkUnavailable").Invoke(knowledge, new object[] { squareId }), Is.True);
+            Assert.That(CandidateIds(), Is.EqualTo(new[] { trainingId }));
+            UnityEngine.Object.Destroy(training.gameObject);
+            yield return null;
+            Assert.That(CandidateIds(), Is.Empty);
+            Assert.That(CandidateReason(trainingId), Is.EqualTo("MissingObjective"));
+            Assert.That(Read<IEnumerable>(knowledge, "UtilisedQueue"), Is.EqualTo(new[] { squareId }));
+            Assert.That(Read<IEnumerable>(knowledge, "SystemQueue").Cast<object>().Count(), Is.EqualTo(1));
+        }
+
+        [UnityTest]
+        public IEnumerator CandidatesValidateConfigurationAndCombinedRequirements()
+        {
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var objective = Objective("TrainingMarker");
+            string id = Read<string>(objective, "InstanceId");
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(objective.transform.position);
+            Share();
+            Assert.That(CandidateReason(id), Is.EqualTo("Included"));
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var definitionField = objective.GetType().GetField("_definition", flags);
+            var original = (ScriptableObject)definitionField.GetValue(objective);
+            var configured = UnityEngine.Object.Instantiate(original);
+            try
+            {
+                var requirementField = configured.GetType().GetField("_capabilityRequirements", flags);
+                var requirements = requirementField.GetValue(configured);
+                void Require(string field, int level)
+                {
+                    requirements.GetType().GetField(field, flags).SetValue(requirements, level);
+                    requirementField.SetValue(configured, requirements);
+                }
+                Require("_combatLevel", 2);
+                Require("_armourLevel", 2);
+                definitionField.SetValue(objective, configured);
+                Assert.That(CandidateReason(id), Is.EqualTo("InvalidKnowledgeRecord"));
+                Share();
+                Assert.That(CandidateReason(id), Is.EqualTo("InsufficientCapability"));
+                Assert.That(TryAccept(objective), Is.False);
+
+                var progression = _player.GetComponent("PlayerProgression");
+                progression.GetType().GetMethod("AddCoins").Invoke(progression, new object[] { 120 });
+                var upgrade = _player.GetComponent("PlayerUpgradeService");
+                var purchase = upgrade.GetType().GetMethod("TryPurchase");
+                var capabilityType = purchase.GetParameters()[0].ParameterType;
+                Assert.That(purchase.Invoke(upgrade, new object[] { Enum.Parse(capabilityType, "Combat"), 1, null }), Is.True);
+                Assert.That(CandidateReason(id), Is.EqualTo("InsufficientCapability"));
+                Assert.That(purchase.Invoke(upgrade, new object[] { Enum.Parse(capabilityType, "Armour"), 1, null }), Is.True);
+                Assert.That(CandidateReason(id), Is.EqualTo("Included"));
+                Assert.That(purchase.Invoke(upgrade, new object[] { Enum.Parse(capabilityType, "Combat"), 2, null }), Is.True);
+                Assert.That(CandidateReason(id), Is.EqualTo("Included"));
+
+                Require("_combatLevel", -1);
+                Share();
+                Assert.That(CandidateReason(id), Is.EqualTo("InsufficientCapability"));
+                Assert.That(TryAccept(objective), Is.False);
+
+                // Simulate authoritative completion before a knowledge lifecycle notification.
+                var instance = objective.GetType().GetField("_instance", flags).GetValue(objective);
+                Assert.That(instance.GetType().GetMethod("TryComplete").Invoke(instance, null), Is.True);
+                Assert.That(CandidateReason(id), Is.EqualTo("Unavailable"));
+                Assert.That(CandidateIds(), Is.Empty);
+                Assert.That(Read<IEnumerable>(knowledge, "SystemQueue").Cast<object>().Count(), Is.EqualTo(1));
+                Assert.That(Read<IEnumerable>(knowledge, "UtilisedQueue"), Is.Empty);
+            }
+            finally
+            {
+                definitionField.SetValue(objective, original);
+                UnityEngine.Object.Destroy(configured);
+            }
+
+            void Share() => Assert.That(knowledge.GetType().GetMethod("TryContribute").Invoke(knowledge, new object[] { perception }), Is.True);
+        }
+
+
+        private object CandidateReport()
+        {
+            var service = GameObject.Find("System Knowledge").GetComponent("RecommendationCandidateService");
+            Assert.That(service, Is.Not.Null);
+            return service.GetType().GetMethod("GetCandidates").Invoke(service, new object[] { _player.GetComponent("PlayerActiveObjectives") });
+        }
+
+        private static object Property(object target, string name) => target.GetType().GetProperty(name).GetValue(target);
+        private static object[] Records(object result, string name) => ((IEnumerable)Property(result, name)).Cast<object>().ToArray();
+        private string[] CandidateIds() => Records(CandidateReport(), "Candidates").Select(r => (string)Property(r, "InstanceId")).ToArray();
+        private string CandidateReason(string id) => Property(Records(CandidateReport(), "Diagnostics")
+            .Single(r => (string)Property(r, "InstanceId") == id), "Reason").ToString();
+
+        [UnityTest]
         public IEnumerator GuildConsentDismissalAndModalInput()
         {
             var guild = GameObject.Find("Guild Representative");

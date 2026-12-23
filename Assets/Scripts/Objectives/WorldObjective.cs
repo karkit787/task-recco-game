@@ -26,6 +26,21 @@ namespace TaskReccoGame.Objectives
         private static readonly List<WorldObjective> _activeObjectives = new();
         internal static IReadOnlyList<WorldObjective> ActiveObjectives { get; } = _activeObjectives.AsReadOnly();
 
+        // Resolve only a requested identity in its scene. Ambiguous active identities fail closed.
+        internal static WorldObjective ResolveActiveById(UnityEngine.SceneManagement.Scene scene, string instanceId)
+        {
+            WorldObjective match = null;
+            foreach (var objective in _activeObjectives)
+            {
+                if (objective == null || !objective.isActiveAndEnabled ||
+                    objective.gameObject.scene != scene || objective.InstanceId != instanceId)
+                    continue;
+                if (match != null) return null;
+                match = objective;
+            }
+            return match;
+        }
+
         public string InstanceId => _instanceId;
         public ObjectiveDefinition Definition => _definition;
         public string DisplayName => string.IsNullOrWhiteSpace(_displayNameOverride) ? _definition.DisplayName : _displayNameOverride;
