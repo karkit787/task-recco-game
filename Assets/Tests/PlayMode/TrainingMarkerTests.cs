@@ -485,6 +485,132 @@ namespace TaskReccoGame.Tests
             .Single(r => (string)Property(r, "InstanceId") == id), "Reason").ToString();
 
         [UnityTest]
+        public IEnumerator GuildRecommendationConsentAndSessionDecisions()
+        {
+            var hud = GameObject.Find("Gameplay HUD");
+            var menu = hud.transform.Find("Guild Menu Modal");
+            var panel = hud.transform.Find("Guild Recommendation Modal");
+            var controller = hud.GetComponent("GuildRecommendationController");
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var guild = GameObject.Find("Guild Representative");
+            var position = (Vector2)guild.transform.position + Vector2.up * 0.55f;
+            Button ButtonAt(Transform root, string name) => root.Find($"Panel/{name}").GetComponent<Button>();
+            yield return MoveTo(position);
+            yield return PressE();
+            Assert.That(menu.gameObject.activeSelf, Is.True);
+            ButtonAt(menu, "Request Recommendation").onClick.Invoke();
+            Assert.That(panel.gameObject.activeSelf, Is.True);
+            Assert.That(Read<bool>(controller, "NeedsSharing"), Is.True);
+            Assert.That(Records(knowledge, "ContributionHistory"), Is.Empty);
+            ButtonAt(panel, "Share Information").onClick.Invoke();
+            var sharing = hud.transform.Find("Guild Sharing Modal");
+            ButtonAt(sharing, "Share Information").onClick.Invoke();
+            Assert.That(Records(knowledge, "ContributionHistory").Length, Is.EqualTo(1));
+            var queue = Records(knowledge, "SystemQueue");
+            yield return WaitForPerception();
+            yield return PressE();
+            ButtonAt(menu, "Request Recommendation").onClick.Invoke();
+            var first = Property(controller, "Current");
+            Assert.That(first, Is.Not.Null);
+            string id = (string)Property(first, "InstanceId");
+            Assert.That(Records(knowledge, "ContributionHistory").Length, Is.EqualTo(1));
+            ButtonAt(panel, "Reject").onClick.Invoke();
+            Assert.That(Accepted(), Is.Empty);
+            Assert.That(Records(knowledge, "SystemQueue"), Is.EqualTo(queue));
+            Assert.That(Records(knowledge, "UtilisedQueue"), Is.Empty);
+            AssertRewards(0);
+            var next = Property(controller, "Current");
+            if (next != null) Assert.That(Property(next, "InstanceId"), Is.Not.EqualTo(id));
+            ButtonAt(panel, "Close").onClick.Invoke();
+            Assert.That(Property(controller, "Current"), Is.Null);
+            yield return WaitForPerception();
+            yield return PressE();
+            ButtonAt(menu, "Request Recommendation").onClick.Invoke();
+            Assert.That(Property(Property(controller, "Current"), "InstanceId"), Is.EqualTo(id));
+            ButtonAt(panel, "Accept").onClick.Invoke();
+            ButtonAt(panel, "Accept").onClick.Invoke();
+            Assert.That(Accepted().Length, Is.EqualTo(1));
+            Assert.That(Records(knowledge, "SystemQueue"), Is.EqualTo(queue));
+            Assert.That(Records(knowledge, "UtilisedQueue"), Is.Empty);
+            AssertRewards(0);
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator GuildRecommendationUsesHistoricalLocationAndSkipsStaleCandidates()
+        {
+            var hud = GameObject.Find("Gameplay HUD");
+            var menu = hud.transform.Find("Guild Menu Modal");
+            var panel = hud.transform.Find("Guild Recommendation Modal");
+            var controller = hud.GetComponent("GuildRecommendationController");
+            var knowledge = GameObject.Find("System Knowledge").GetComponent("SystemKnowledgeService");
+            var perception = _player.GetComponent("PlayerPerception");
+            var guild = GameObject.Find("Guild Representative");
+            var training = Objective("TrainingMarker");
+            var square = Objective("SquareMarker");
+            var position = (Vector2)guild.transform.position + Vector2.up * 0.55f;
+            Button Choice(string name) => panel.Find($"Panel/{name}").GetComponent<Button>();
+            void Share() => Assert.That(knowledge.GetType().GetMethod("TryContribute")
+                .Invoke(knowledge, new object[] { perception }), Is.True);
+            SetRadius(perception, 0.5f);
+            yield return MoveTo(training.transform.position);
+            Share();
+            yield return MoveTo(square.transform.position);
+            Share();
+            var history = Records(knowledge, "ContributionHistory");
+            var snapshot = history.Last();
+            Vector2 sharedLocation = (Vector2)Property(snapshot, "PlayerLocation");
+            var ranking = knowledge.GetComponent("RecommendationRankingService");
+            var rank = ranking.GetType().GetMethod("Rank");
+            var context = rank.GetParameters()[1].ParameterType.GetMethod("FromAuthorizedSnapshot")
+                .Invoke(null, new[] { snapshot });
+            var expected = Records(rank.Invoke(ranking, new[] { _player.GetComponent("PlayerActiveObjectives"), context }), "Ranked");
+            Assert.That(expected.Length, Is.EqualTo(2));
+            SetRadius(perception, 0.7f);
+            yield return MoveTo(position);
+            Assert.That(Vector2.Distance(sharedLocation, _player.transform.position), Is.GreaterThan(1f));
+            yield return PressE();
+            menu.Find("Panel/Request Recommendation").GetComponent<Button>().onClick.Invoke();
+            var first = Property(controller, "Current");
+            Assert.That(Property(first, "InstanceId"), Is.EqualTo(Property(expected[0], "InstanceId")));
+            var objective = Property(first, "Objective");
+            double distance = (double)Property(Property(first, "Breakdown"), "Distance");
+            Assert.That(distance, Is.EqualTo(Vector2.Distance(sharedLocation, (Vector2)Property(objective, "Location"))).Within(1e-5));
+            Assert.That(HudText(panel, "Panel/Details"), Does.Contain("last shared location"));
+            Assert.That(Records(knowledge, "ContributionHistory"), Is.EqualTo(history));
+            Assert.That(Choice("Next Recommendation").gameObject.activeSelf, Is.True);
+            Choice("Next Recommendation").onClick.Invoke();
+            var second = Property(controller, "Current");
+            Assert.That(Property(second, "InstanceId"), Is.EqualTo(Property(expected[1], "InstanceId")));
+            Assert.That(Accepted(), Is.Empty);
+            Assert.That(Records(knowledge, "UtilisedQueue"), Is.Empty);
+            yield return null;
+            var stale = new[] { training, square }.Single(o => Read<string>(o, "InstanceId") == (string)Property(second, "InstanceId"));
+            stale.gameObject.SetActive(false);
+            Choice("Accept").onClick.Invoke();
+            Assert.That(Property(controller, "Current"), Is.Null);
+            Assert.That(Accepted(), Is.Empty);
+            AssertRewards(0);
+            Assert.That(Records(knowledge, "UtilisedQueue"), Is.Empty);
+            Choice("Close").onClick.Invoke();
+            yield return WaitForPerception();
+            yield return PressE();
+            menu.Find("Panel/Request Recommendation").GetComponent<Button>().onClick.Invoke();
+            Assert.That(Property(Property(controller, "Current"), "InstanceId"), Is.EqualTo(Property(expected[0], "InstanceId")));
+            var health = _player.GetComponent("PlayerHealth");
+            Assert.That(health.GetType().GetMethod("TryDamage").Invoke(health, new object[] { 100, position + Vector2.left }), Is.True);
+            Assert.That(panel.gameObject.activeSelf, Is.False);
+            Assert.That(Property(controller, "Current"), Is.Null);
+        }
+
+        private static void OpenGuildSharing()
+        {
+            var menu = GameObject.Find("Gameplay HUD").transform.Find("Guild Menu Modal");
+            if (menu.gameObject.activeSelf)
+                menu.Find("Panel/Share Information").GetComponent<Button>().onClick.Invoke();
+        }
+
+        [UnityTest]
         public IEnumerator GuildConsentDismissalAndModalInput()
         {
             var guild = GameObject.Find("Guild Representative");
@@ -499,10 +625,12 @@ namespace TaskReccoGame.Tests
 
             yield return MoveTo(position + Vector2.left * 3f);
             yield return PressE();
+            OpenGuildSharing();
             Assert.That(panel.gameObject.activeSelf, Is.False);
             yield return MoveTo(position);
             Assert.That(HudText(GameObject.Find("Gameplay HUD").transform, "Interaction Prompt/Text"), Is.EqualTo("E — Talk to Guild"));
             yield return PressE();
+            OpenGuildSharing();
             Assert.That(panel.gameObject.activeSelf, Is.True);
             Assert.That(Read<bool>(interaction, "IsModalOpen"), Is.True);
             Assert.That(EventSystem.current.currentSelectedGameObject, Is.Null);
@@ -518,6 +646,7 @@ namespace TaskReccoGame.Tests
                 merchant.transform.position = position + Vector2.left * 0.45f;
                 Physics2D.SyncTransforms();
                 yield return PressE();
+                OpenGuildSharing();
                 Assert.That(Inspected(), Is.Null);
                 Assert.That(Read<bool>(interaction, "UpgradesOpen"), Is.False);
                 Assert.That(Read<bool>(interaction, "GuildOpen"), Is.True);
@@ -549,6 +678,7 @@ namespace TaskReccoGame.Tests
             Choice("Share Information").onClick.Invoke();
             Assert.That(History(), Is.Empty);
             yield return PressE();
+            OpenGuildSharing();
             SetKeys(Key.Escape);
             yield return null;
             yield return null;
@@ -557,6 +687,7 @@ namespace TaskReccoGame.Tests
             Assert.That(panel.gameObject.activeSelf, Is.False);
             Assert.That(History(), Is.Empty);
             yield return PressE();
+            OpenGuildSharing();
             Choice("Close").onClick.Invoke();
             yield return WaitForPerception();
             Assert.That(panel.gameObject.activeSelf, Is.False);
@@ -583,6 +714,7 @@ namespace TaskReccoGame.Tests
 
             yield return MoveTo(position);
             yield return PressE();
+            OpenGuildSharing();
             Assert.That(History(), Is.Empty);
             var expected = Perceived(perception, "PerceivedAvailableObjectives")
                 .Select(o => Read<string>(o, "InstanceId")).OrderBy(id => id, StringComparer.Ordinal).ToArray();
@@ -601,6 +733,7 @@ namespace TaskReccoGame.Tests
             AssertRewards(0);
             yield return MoveTo(position + Vector2.right * 0.3f);
             yield return PressE();
+            OpenGuildSharing();
             Assert.That(History().Length, Is.EqualTo(1));
             Choice("Share Information").onClick.Invoke();
             Assert.That(History().Length, Is.EqualTo(2));
@@ -619,6 +752,7 @@ namespace TaskReccoGame.Tests
             Assert.That(Ids("SystemQueue"), Has.No.Member(completedId));
             yield return MoveTo(position);
             yield return PressE();
+            OpenGuildSharing();
             var beforeDecline = Ids("SystemQueue");
             var utilisedBeforeDecline = Read<IEnumerable>(service, "UtilisedQueue").Cast<object>().ToArray();
             Choice("Not Now").onClick.Invoke();
@@ -628,6 +762,7 @@ namespace TaskReccoGame.Tests
             Assert.That(Ids("SystemQueue"), Has.No.Member(completedId));
             yield return WaitForPerception();
             yield return PressE();
+            OpenGuildSharing();
             Choice("Share Information").onClick.Invoke();
             Assert.That(History().Length, Is.EqualTo(3));
             Assert.That(Ids("SystemQueue"), Has.No.Member(completedId));
@@ -650,6 +785,7 @@ namespace TaskReccoGame.Tests
             yield return MoveTo(position);
             Assert.That(Perceived(perception, "PerceivedAvailableObjectives"), Is.Empty);
             yield return PressE();
+            OpenGuildSharing();
             share.onClick.Invoke();
             Assert.That(History().Length, Is.EqualTo(1));
             Assert.That((IEnumerable)History()[0].GetType().GetProperty("Records").GetValue(History()[0]), Is.Empty);
@@ -658,6 +794,7 @@ namespace TaskReccoGame.Tests
                 Does.Contain("Location shared"));
             yield return WaitForPerception();
             yield return PressE();
+            OpenGuildSharing();
             var sourceField = perception.GetType().GetField("_knowledgeSourceId",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             var sourceId = sourceField.GetValue(perception);
@@ -674,6 +811,7 @@ namespace TaskReccoGame.Tests
 
             yield return WaitForPerception();
             yield return PressE();
+            OpenGuildSharing();
             Assert.That(panel.gameObject.activeSelf, Is.True);
             var health = _player.GetComponent("PlayerHealth");
             Assert.That(health.GetType().GetMethod("TryDamage").Invoke(health, new object[] { 100, position + Vector2.left }), Is.True);
@@ -2558,3 +2696,5 @@ namespace TaskReccoGame.Tests
         }
     }
 }
+
+

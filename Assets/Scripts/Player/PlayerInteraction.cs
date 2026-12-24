@@ -35,6 +35,15 @@ namespace TaskReccoGame.Player
 
         public GuildRepresentative ActiveGuild { get; private set; }
         public bool GuildOpen => ActiveGuild != null;
+        public enum GuildPage { Menu, Sharing, Recommendation }
+        public GuildPage CurrentGuildPage { get; private set; }
+        internal void ShowGuildPage(GuildPage page)
+        {
+            if (!GuildInteractionValid()) { CloseGuild(); return; }
+            CurrentGuildPage = page;
+            GuildChanged?.Invoke();
+        }
+        internal void NotifyGuild(string message) => GuildFeedback?.Invoke(message);
         public event Action GuildChanged;
         internal event Action<string> GuildFeedback;
 
@@ -43,11 +52,12 @@ namespace TaskReccoGame.Player
             if (guild == null || IsModalOpen || !guild.CanShare(_perception) ||
                 !ReferenceEquals(FindEligibleTarget(), guild)) return false;
             ActiveGuild = guild;
+            CurrentGuildPage = GuildPage.Menu;
             GuildChanged?.Invoke();
             return true;
         }
 
-        private bool GuildInteractionValid() =>
+        internal bool GuildInteractionValid() =>
             GuildOpen && isActiveAndEnabled && (_health == null || !_health.IsDefeated) &&
             ActiveGuild.CanShare(_perception) &&
             _perception.CanPerceivePosition(ActiveGuild.WorldPosition) &&
@@ -55,7 +65,7 @@ namespace TaskReccoGame.Player
 
         internal void ShareWithGuild()
         {
-            if (!GuildOpen) return;
+            if (!GuildOpen || CurrentGuildPage != GuildPage.Sharing) return;
             if (!GuildInteractionValid())
             {
                 CloseGuild();
@@ -72,7 +82,7 @@ namespace TaskReccoGame.Player
 
         internal void DeclineGuild()
         {
-            if (!GuildOpen) return;
+            if (!GuildOpen || CurrentGuildPage != GuildPage.Sharing) return;
             CloseGuild();
             GuildFeedback?.Invoke("No information shared. You can continue exploring normally.");
         }
@@ -81,6 +91,7 @@ namespace TaskReccoGame.Player
         {
             if (ReferenceEquals(ActiveGuild, null)) return;
             ActiveGuild = null;
+            CurrentGuildPage = GuildPage.Menu;
             _inspectionClosedFrame = Time.frameCount;
             GuildChanged?.Invoke();
         }
@@ -272,5 +283,6 @@ namespace TaskReccoGame.Player
         }
     }
 }
+
 
 

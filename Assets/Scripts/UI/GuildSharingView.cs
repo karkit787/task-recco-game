@@ -1,4 +1,4 @@
-﻿using TaskReccoGame.Player;
+using TaskReccoGame.Player;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -18,7 +18,7 @@ namespace TaskReccoGame.UI
             _interaction.GuildChanged += Refresh;
             _share.onClick.AddListener(_interaction.ShareWithGuild);
             _notNow.onClick.AddListener(_interaction.DeclineGuild);
-            _close.onClick.AddListener(_interaction.CloseGuild);
+            _close.onClick.AddListener(Close);
             Refresh();
         }
 
@@ -29,16 +29,22 @@ namespace TaskReccoGame.UI
                 _interaction.GuildChanged -= Refresh;
                 _share.onClick.RemoveListener(_interaction.ShareWithGuild);
                 _notNow.onClick.RemoveListener(_interaction.DeclineGuild);
-                _close.onClick.RemoveListener(_interaction.CloseGuild);
+                _close.onClick.RemoveListener(Close);
                 _interaction.CloseGuild();
             }
             _panel.SetActive(false);
         }
 
+        private void Close()
+        {
+            if (_interaction.CurrentGuildPage == PlayerInteraction.GuildPage.Sharing) _interaction.CloseGuild();
+        }
+
         private void Refresh()
         {
-            _panel.SetActive(_interaction.GuildOpen);
+            _panel.SetActive(_interaction.GuildOpen && _interaction.CurrentGuildPage == PlayerInteraction.GuildPage.Sharing);
             EventSystem.current?.SetSelectedGameObject(null);
         }
     }
 }
+

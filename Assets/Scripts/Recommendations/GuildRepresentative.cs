@@ -1,4 +1,4 @@
-﻿using TaskReccoGame.Objectives;
+using TaskReccoGame.Objectives;
 using TaskReccoGame.Player;
 using TaskReccoGame.Progression;
 using UnityEngine;
@@ -13,6 +13,7 @@ namespace TaskReccoGame.Recommendations
         public WorldObjective Objective => null;
         public Vector2 WorldPosition => transform.position;
         public bool CanInteract => isActiveAndEnabled && _knowledge != null && _knowledge.isActiveAndEnabled;
+        internal SystemKnowledgeService Knowledge => _knowledge;
         internal bool CanShare(PlayerPerception source) => CanInteract && _knowledge.IsAuthorizedSource(source);
 
         public bool TryInteract(PlayerProgression player) =>
@@ -34,3 +35,4 @@ namespace TaskReccoGame.Recommendations
         }
     }
 }
+
